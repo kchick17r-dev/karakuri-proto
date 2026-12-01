@@ -134,25 +134,73 @@
     <div class="list" id="stageList"></div>
     <p style="margin:0">画面を上下左右になぞっても動けます（PCは矢印キー、Zで1手もどす、Rでやり直す）。</p>
     <div class="row" style="margin-top:14px"><button id="btnClose">とじる</button></div>
-    <div class="badge">試作 v0.2（2026-12-01 下から上へ・画面がついてくる）</div>
+    <div class="badge">試作 v0.3（2026-12-01 扉の動きを本家に合わせた）</div>
   </div>
 </div>
 
-<script>// からくり塔（仮）回転扉の階 — ゲームの決まり（画面とは別。ブラウザとNodeの両方で使う）
+<script>// からくり塔（仮）回転扉の階 — ゲームの決まり v2（画面とは別。ブラウザとNodeの両方で使う）
+//
+// 本家の回転扉の動き方に合わせた（調べ物\回転扉\仕組みのメモ.md）。
+// - 扉の軸は、マスの角（4つのマスが接する点）にある。軸そのものは通り道をふさがない。
+// - 扉の棒は、マスとマスの「境目」に沿って置かれ、その境目を越える動きだけをふさぐ。
+// - 棒の長さは1か2。形はL字（隣り合う2本）かT字（3本・長い棒は1本まで）。
+// - 棒を横から押して境目を越えると、扉全体が押した向きに90度回り、そのまま1歩進む。
+// - 回れるかどうかは、棒が通るマスが壁かどうかだけで決まる。自分がそのマスにいても回る。
 (function (root) {
-  const DIRS = { N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0] };
   const ORDER = ['N', 'E', 'S', 'W'];
-  const idx = d => ORDER.indexOf(d);
-  const cw = d => ORDER[(idx(d) + 1) % 4];
-  const ccw = d => ORDER[(idx(d) + 3) % 4];
-  const opp = d => ORDER[(idx(d) + 2) % 4];
-  const byOrder = (a, b) => idx(a) - idx(b);
+  const DIRS = { N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0] };
+  // 回る時に棒が通るマス（扉の軸の右下のマスからの位置）。[今の向き][棒の何マス目]
+  const SWEEP_CW = [[[0, -1], [1, -2]], [[0, 0], [1, 0]], [[-1, 0], [-1, 1]], [[-1, -1], [-2, -1]]];
+  const SWEEP_ACW = [[[-1, -1], [-1, -2]], [[0, -1], [1, -1]], [[0, 0], [0, 1]], [[-1, 0], [-2, 0]]];
 
   function isWall(level, x, y) {
     return x < 0 || y < 0 || x >= level.w || y >= level.h || level.walls[y][x];
   }
 
-  // ステージの定義（文字の地図＋扉の一覧）を、遊べる形にする
+  // 棒の1マス分が乗っている境目の名前。v:x,y は (x-1,y)と(x,y)の間の縦の境目、h:x,y は (x,y-1)と(x,y)の間の横の境目
+  function segEdge(gx, gy, d, j) {
+    if (d === 0) return 'v:' + gx + ',' + (gy - 1 - j);
+    if (d === 1) return 'h:' + (gx + j) + ',' + gy;
+    if (d === 2) return 'v:' + gx + ',' + (gy + j);
+    return 'h:' + (gx - 1 - j) + ',' + gy;
+  }
+  function crossedEdge(px, py, tx, ty) {
+    return px !== tx ? 'v:' + Math.max(px, tx) + ',' + py : 'h:' + px + ',' + Math.max(py, ty);
+  }
+
+  // 扉の棒の書き方：'N1E2S1' のように向きと長さ
+  function parseArms(s) {
+    const len = [0, 0, 0, 0];
+    const re = /([NESW])([12])/g;
+    let m;
+    let used = '';
+    while ((m = re.exec(s))) { len[ORDER.indexOf(m[1])] = Number(m[2]); used += m[0]; }
+    if (used !== s) throw new Error('扉の書き方が違う: ' + s);
+    return len;
+  }
+  // 本家にある形か（L字＝隣り合う2本、T字＝3本で長い棒は1本まで）
+  function checkShape(len) {
+    const n = len.filter(v => v > 0).length;
+    const longs = len.filter(v => v === 2).length;
+    if (n === 2) {
+      for (let i = 0; i < 4; i++) if (len[i] && len[(i + 1) % 4]) return 'L';
+      return null;
+    }
+    if (n === 3 && longs <= 1) return 'T';
+    return null;
+  }
+
+  function edgeMap(level, rot) {
+    const m = new Map();
+    level.gates.forEach((g, gi) => {
+      for (let i = 0; i < 4; i++) {
+        const d = (i + rot[gi]) % 4;
+        for (let j = 0; j < g.len[i]; j++) m.set(segEdge(g.x, g.y, d, j), { gate: gi, dir: d, seg: j });
+      }
+    });
+    return m;
+  }
+
   function parseLevel(def) {
     const rows = def.map;
     const h = rows.length;
@@ -160,7 +208,6 @@
     const walls = [];
     let start = null;
     let goal = null;
-    const pivotsInMap = [];
     for (let y = 0; y < h; y++) {
       if (rows[y].length !== w) throw new Error(def.name + ': 行の長さが違う y=' + y);
       walls.push([]);
@@ -169,78 +216,66 @@
         walls[y].push(c === '#');
         if (c === 'S') start = { x, y };
         if (c === 'G') goal = { x, y };
-        if (c === 'O') pivotsInMap.push(x + ',' + y);
       }
     }
     if (!start || !goal) throw new Error(def.name + ': S か G が無い');
-    const gates = def.gates.map(g => ({ x: g.x, y: g.y }));
-    const arms = def.gates.map(g => g.arms.split('').sort(byOrder));
+    const gates = def.gates.map(g => {
+      const len = parseArms(g.arms);
+      const shape = checkShape(len);
+      if (!shape) throw new Error(def.name + ': 本家に無い扉の形 ' + g.arms);
+      return { x: g.x, y: g.y, len, shape };
+    });
     const level = { name: def.name, hint: def.hint || '', w, h, walls, start, goal, gates };
-    // 地図の O と扉の一覧が合っているか
-    const listed = gates.map(g => g.x + ',' + g.y).sort().join(' ');
-    if (pivotsInMap.sort().join(' ') !== listed) throw new Error(def.name + ': 地図の O と gates が合わない');
-    const st = { px: start.x, py: start.y, arms };
-    // 扉どうし・壁・スタート・ゴールに重なっていないか
+    const rot = gates.map(() => 0);
+    // 扉どうしの棒が重なっていないか
     const seen = new Set();
-    gates.forEach((g, i) => {
-      const cells = [[g.x, g.y]].concat(arms[i].map(d => [g.x + DIRS[d][0], g.y + DIRS[d][1]]));
-      for (const [x, y] of cells) {
-        const k = x + ',' + y;
-        if (isWall(level, x, y)) throw new Error(def.name + ': 扉' + i + 'が壁に重なる ' + k);
-        if (seen.has(k)) throw new Error(def.name + ': 扉どうしが重なる ' + k);
-        if ((x === start.x && y === start.y) || (x === goal.x && y === goal.y)) throw new Error(def.name + ': 扉がSかGに重なる');
-        seen.add(k);
+    gates.forEach((g, gi) => {
+      for (let i = 0; i < 4; i++) for (let j = 0; j < g.len[i]; j++) {
+        const e = segEdge(g.x, g.y, i, j);
+        if (seen.has(e)) throw new Error(def.name + ': 扉の棒が重なる ' + e);
+        seen.add(e);
       }
     });
-    level.initial = st;
+    level.initial = { px: start.x, py: start.y, rot };
     return level;
   }
 
-  function occupancy(level, arms) {
-    const m = new Map();
-    level.gates.forEach((g, i) => {
-      m.set(g.x + ',' + g.y, { gate: i, pivot: true });
-      for (const d of arms[i]) m.set((g.x + DIRS[d][0]) + ',' + (g.y + DIRS[d][1]), { gate: i, dir: d });
-    });
-    return m;
-  }
-
-  // 1歩動く。動けなければ null。扉の棒を横から押すと、扉が90度回って1歩進む
+  // 1歩動く。動けなければ null
   function tryMove(level, st, dir) {
+    const d = ORDER.indexOf(dir);
     const [dx, dy] = DIRS[dir];
     const tx = st.px + dx;
     const ty = st.py + dy;
     if (isWall(level, tx, ty)) return null;
-    const o = occupancy(level, st.arms);
-    const hit = o.get(tx + ',' + ty);
-    if (!hit) return { px: tx, py: ty, arms: st.arms, turn: null };
-    if (hit.pivot) return null;
-    const a = hit.dir;
-    if (dir === a || dir === opp(a)) return null; // 棒の向きと同じ向きには押せない
-    const isCw = cw(a) === dir;
-    const rot = isCw ? cw : ccw;
+    const em = edgeMap(level, st.rot);
+    const hit = em.get(crossedEdge(st.px, st.py, tx, ty));
+    if (!hit) return { px: tx, py: ty, rot: st.rot, turn: null };
+    // 押した向きに回る（棒の向きの次が押した向きなら時計回り）
+    const isCw = (hit.dir + 1) % 4 === d;
+    const isAcw = (hit.dir + 3) % 4 === d;
+    if (!isCw && !isAcw) return null;
     const g = level.gates[hit.gate];
-    const cur = st.arms[hit.gate];
-    const next = cur.map(rot);
-    for (const d of cur) {
-      const nd = rot(d);
-      // 棒が通る斜めのマスと、行き先のマス
-      const cells = [
-        [g.x + DIRS[d][0] + DIRS[nd][0], g.y + DIRS[d][1] + DIRS[nd][1]],
-        [g.x + DIRS[nd][0], g.y + DIRS[nd][1]],
-      ];
-      for (const [cx, cy] of cells) {
-        if (isWall(level, cx, cy)) return null;
-        const oc = o.get(cx + ',' + cy);
-        if (oc && oc.gate !== hit.gate) return null;
-        if (cx === st.px && cy === st.py) return null;
+    const o = st.rot[hit.gate];
+    const table = isCw ? SWEEP_CW : SWEEP_ACW;
+    for (let i = 0; i < 4; i++) {
+      const cur = (i + o) % 4;
+      for (let j = 0; j < g.len[i]; j++) {
+        const [sx, sy] = table[cur][j];
+        if (isWall(level, g.x + sx, g.y + sy)) return null; // 棒の通り道が壁
       }
     }
-    // 回った後の棒が、進む先のマスに来るなら押せない
-    if (next.some(d => g.x + DIRS[d][0] === tx && g.y + DIRS[d][1] === ty)) return null;
-    const arms = st.arms.slice();
-    arms[hit.gate] = next.slice().sort(byOrder);
-    return { px: tx, py: ty, arms, turn: { gate: hit.gate, cw: isCw } };
+    const no = isCw ? (o + 1) % 4 : (o + 3) % 4;
+    // 回った後の棒が、ほかの扉の棒と重なるなら回らない（本家のステージでは起きない形。念のため）
+    for (let i = 0; i < 4; i++) {
+      const nd = (i + no) % 4;
+      for (let j = 0; j < g.len[i]; j++) {
+        const other = em.get(segEdge(g.x, g.y, nd, j));
+        if (other && other.gate !== hit.gate) return null;
+      }
+    }
+    const rot = st.rot.slice();
+    rot[hit.gate] = no;
+    return { px: tx, py: ty, rot, turn: { gate: hit.gate, cw: isCw } };
   }
 
   function isGoal(level, st) {
@@ -248,15 +283,14 @@
   }
 
   function stateKey(st) {
-    return st.px + ',' + st.py + '|' + st.arms.map(a => a.join('')).join('/');
+    return st.px + ',' + st.py + '|' + st.rot.join('');
   }
 
   // 最短の手数を幅優先で求める（星の基準に使う）
   function solve(level, limit) {
     limit = limit || 300000;
     const prev = new Map();
-    const startKey = stateKey(level.initial);
-    prev.set(startKey, null);
+    prev.set(stateKey(level.initial), null);
     let frontier = [level.initial];
     let depth = 0;
     while (frontier.length) {
@@ -285,107 +319,107 @@
     return null;
   }
 
-  const api = { DIRS, ORDER, cw, ccw, opp, parseLevel, tryMove, isGoal, solve, stateKey, occupancy, isWall };
+  const api = { ORDER, DIRS, parseLevel, parseArms, checkShape, tryMove, isGoal, solve, stateKey, edgeMap, segEdge, isWall };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Karakuri = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 </script>
-<script>// 回転扉の階のステージ（壁 # ・床 . ・入口 S（下）・出口 G（上）・扉の軸 O）
-// 扉の棒の向き arms：N=上 E=右 S=下 W=左。par は最短手数（check.cjs で計算して確かめる）
+<script>// 回転扉の階のステージ v3（壁 # ・床 . ・入口 S（下）・出口 G（上））
+// 扉 gates：x,y はそのマスの左上の角（扉の軸）。arms は棒の向きと長さ（N=上 E=右 S=下 W=左、1か2マス）
+// 扉の形は本家と同じL字・T字だけ。地図はオリジナル（design3.cjs で探した）
 (function (root) {
   const LEVELS = [
     {
       name: '1F はじめての回転扉',
-      hint: '下の入口から、上の出口をめざそう。扉の棒を横から押すと、扉がくるっと90度回ります。',
+      hint: '下の入口から、上の出口をめざそう。扉の棒を横から押すと、扉がくるっと回って、そのまま通れます。',
       map: [
         '#########',
         '####G####',
-        '###...###',
         '#.......#',
         '#.......#',
-        '###.O.###',
-        '#.......#',
-        '#.......#',
-        '#.......#',
-        '#.......#',
-        '###.O.###',
+        '###..####',
         '#.......#',
         '#.......#',
         '#.......#',
-        '###...###',
+        '###..####',
+        '#.......#',
+        '#.......#',
         '####S####',
         '#########',
       ],
       gates: [
-        { x: 4, y: 5, arms: 'EW' },
-        { x: 4, y: 10, arms: 'EW' },
+        { x: 4, y: 4, arms: 'N2E1' },
+        { x: 4, y: 8, arms: 'E1S1W2' },
       ],
     },
     {
       name: '2F 五つの扉',
-      hint: '扉が回る時、棒が通るななめのマスがふさがっていると回りません。回す順番がだいじ。',
+      hint: '扉が回る時、棒が通るマスに壁があると回りません。押す向きを変えたり、一度もどったりしてみよう。',
       map: [
         '#########',
         '####G####',
-        '###...###',
+        '#..#....#',
         '#.......#',
         '#.......#',
-        '##.O.O.##',
-        '##.....##',
-        '##.O.O.##',
+        '###..####',
+        '#.......#',
+        '#.......#',
+        '#......##',
+        '###..####',
         '#.......#',
         '#.......#',
         '#.......#',
-        '###.O.###',
+        '###..####',
         '#.......#',
         '#.......#',
-        '###...###',
+        '#.......#',
         '####S####',
         '#########',
       ],
       gates: [
-        { x: 3, y: 5, arms: 'NEW' },
-        { x: 5, y: 5, arms: 'NE' },
-        { x: 3, y: 7, arms: 'N' },
-        { x: 5, y: 7, arms: 'NSW' },
-        { x: 4, y: 11, arms: 'EW' },
+        { x: 4, y: 5, arms: 'N1E2W1' },
+        { x: 4, y: 6, arms: 'N1S2W1' },
+        { x: 4, y: 9, arms: 'N1E2' },
+        { x: 4, y: 10, arms: 'N1S2W1' },
+        { x: 4, y: 14, arms: 'E1S1' },
       ],
     },
     {
-      name: '3F 十の扉',
-      hint: '近道に見える所ほど、扉がじゃまをします。行きどまったら「1手もどす」。',
+      name: '3F 七つの扉',
+      hint: '扉どうしの向きがからみます。回し方によっては、来た道へもどる必要も。行きどまったら「1手もどす」。',
       map: [
-        '###########',
-        '#####G#####',
-        '####...####',
-        '#.........#',
-        '#.........#',
-        '##.O.O.O.##',
-        '##.......##',
-        '##.O.O.O.##',
-        '#.........#',
-        '#.........#',
-        '#.........#',
-        '###.O.O.###',
-        '#.........#',
-        '#..O...O..#',
-        '#.........#',
-        '#.........#',
-        '####...####',
-        '#####S#####',
-        '###########',
+        '#########',
+        '####G####',
+        '#.......#',
+        '#.......#',
+        '#.......#',
+        '#####..##',
+        '#.......#',
+        '#.......#',
+        '#.......#',
+        '##..#####',
+        '#.......#',
+        '#.......#',
+        '#.......#',
+        '#..######',
+        '#.......#',
+        '#.......#',
+        '#.......#',
+        '####..###',
+        '#.......#',
+        '#.......#',
+        '#.......#',
+        '####S####',
+        '#########',
       ],
       gates: [
-        { x: 3, y: 5, arms: 'SW' },
-        { x: 5, y: 5, arms: 'NEW' },
-        { x: 7, y: 5, arms: 'NE' },
-        { x: 3, y: 7, arms: 'S' },
-        { x: 5, y: 7, arms: 'NW' },
-        { x: 7, y: 7, arms: 'NSW' },
-        { x: 4, y: 11, arms: 'S' },
-        { x: 6, y: 11, arms: 'NSW' },
-        { x: 3, y: 13, arms: 'NS' },
-        { x: 7, y: 13, arms: 'NES' },
+        { x: 6, y: 6, arms: 'N2E1' },
+        { x: 3, y: 9, arms: 'N2E1W1' },
+        { x: 3, y: 10, arms: 'E1S1W2' },
+        { x: 2, y: 13, arms: 'N2W2' },
+        { x: 5, y: 17, arms: 'N2E1W1' },
+        { x: 5, y: 18, arms: 'E2S1W1' },
+        { x: 6, y: 16, arms: 'E1S1' },
       ],
     },
   ];
@@ -548,18 +582,23 @@
     ctx.arcTo(x, y, x + w, y, r);
     ctx.closePath();
   }
-  function drawGate(i, arms, angle) {
+  // 扉：軸はマスの角（左上の角）、棒はマスの境目に沿って、長さ1か2マス
+  function drawGate(i, rot, angle) {
     const g = level.gates[i];
-    const cx = g.x * tile + tile / 2, cy = g.y * tile + tile / 2;
+    const cx = g.x * tile, cy = g.y * tile;
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(angle);
-    const len = tile * 1.36, wid = tile * .34;
-    for (const d of arms) {
+    const wid = tile * .26;
+    for (let a = 0; a < 4; a++) {
+      const L = g.len[a];
+      if (!L) continue;
+      const d = K.ORDER[(a + rot) % 4];
       const [dx, dy] = DIRV[d];
+      const len = tile * L - tile * .06;
       ctx.save();
       ctx.rotate(Math.atan2(dy, dx));
-      ctx.fillStyle = 'rgba(0,0,0,.18)';
+      ctx.fillStyle = 'rgba(0,0,0,.22)';
       roundRect(0, -wid / 2 + 3, len, wid, wid * .3); ctx.fill();
       ctx.fillStyle = '#7d4f24';
       roundRect(0, -wid / 2, len, wid, wid * .3); ctx.fill();
@@ -570,11 +609,11 @@
     ctx.restore();
     // 軸
     ctx.fillStyle = '#5c4415';
-    ctx.beginPath(); ctx.arc(cx, cy + 2, tile * .3, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx, cy + 2, tile * .22, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#c4912e';
-    ctx.beginPath(); ctx.arc(cx, cy, tile * .28, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx, cy, tile * .2, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#e6be66';
-    ctx.beginPath(); ctx.arc(cx, cy, tile * .1, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx, cy, tile * .07, 0, Math.PI * 2); ctx.fill();
   }
   function drawPlayer(px, py, now) {
     let ox = 0, oy = 0;
@@ -642,7 +681,7 @@
         if (anim && anim.to.turn && anim.to.turn.gate === i && t < 1) {
           angle = (anim.to.turn.cw ? -1 : 1) * (Math.PI / 2) * (1 - e);
         }
-        drawGate(i, state.arms[i], angle);
+        drawGate(i, state.rot[i], angle);
       });
       drawPlayer(px, py, now);
       if (anim && t >= 1) {
