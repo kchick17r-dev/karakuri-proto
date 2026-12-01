@@ -134,7 +134,7 @@
     <div class="list" id="stageList"></div>
     <p style="margin:0">画面を上下左右になぞっても動けます（PCは矢印キー、Zで1手もどす、Rでやり直す）。</p>
     <div class="row" style="margin-top:14px"><button id="btnClose">とじる</button></div>
-    <div class="badge">試作 v0.1（2026-12-01）</div>
+    <div class="badge">試作 v0.2（2026-12-01 下から上へ・画面がついてくる）</div>
   </div>
 </div>
 
@@ -290,66 +290,102 @@
   else root.Karakuri = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 </script>
-<script>// 回転扉の階のステージ（壁 # ・床 . ・スタート S ・出口 G ・扉の軸 O）
-// 扉の棒の向き arms：N=上 E=右 S=下 W=左
+<script>// 回転扉の階のステージ（壁 # ・床 . ・入口 S（下）・出口 G（上）・扉の軸 O）
+// 扉の棒の向き arms：N=上 E=右 S=下 W=左。par は最短手数（check.cjs で計算して確かめる）
 (function (root) {
   const LEVELS = [
     {
       name: '1F はじめての回転扉',
-      hint: '扉の棒を横から押すと、扉がくるっと90度回ります。出口の階段まで行こう。',
+      hint: '下の入口から、上の出口をめざそう。扉の棒を横から押すと、扉がくるっと90度回ります。',
       map: [
         '#########',
-        '#S......#',
+        '####G####',
+        '###...###',
+        '#.......#',
         '#.......#',
         '###.O.###',
         '#.......#',
-        '#......G#',
+        '#.......#',
+        '#.......#',
+        '#.......#',
+        '###.O.###',
+        '#.......#',
+        '#.......#',
+        '#.......#',
+        '###...###',
+        '####S####',
         '#########',
       ],
-      gates: [{ x: 4, y: 3, arms: 'EW' }],
+      gates: [
+        { x: 4, y: 5, arms: 'EW' },
+        { x: 4, y: 10, arms: 'EW' },
+      ],
     },
     {
-      name: '2F 四つの扉',
+      name: '2F 五つの扉',
       hint: '扉が回る時、棒が通るななめのマスがふさがっていると回りません。回す順番がだいじ。',
       map: [
         '#########',
-        '#S......#',
+        '####G####',
+        '###...###',
+        '#.......#',
         '#.......#',
         '##.O.O.##',
         '##.....##',
         '##.O.O.##',
         '#.......#',
-        '#......G#',
+        '#.......#',
+        '#.......#',
+        '###.O.###',
+        '#.......#',
+        '#.......#',
+        '###...###',
+        '####S####',
         '#########',
       ],
       gates: [
-        { x: 3, y: 3, arms: 'SW' },
-        { x: 5, y: 3, arms: 'NW' },
-        { x: 3, y: 5, arms: 'EW' },
-        { x: 5, y: 5, arms: 'ES' },
+        { x: 3, y: 5, arms: 'NEW' },
+        { x: 5, y: 5, arms: 'NE' },
+        { x: 3, y: 7, arms: 'N' },
+        { x: 5, y: 7, arms: 'NSW' },
+        { x: 4, y: 11, arms: 'EW' },
       ],
     },
     {
-      name: '3F 六つの扉',
+      name: '3F 十の扉',
       hint: '近道に見える所ほど、扉がじゃまをします。行きどまったら「1手もどす」。',
       map: [
         '###########',
-        '#S........#',
+        '#####G#####',
+        '####...####',
+        '#.........#',
         '#.........#',
         '##.O.O.O.##',
         '##.......##',
         '##.O.O.O.##',
         '#.........#',
-        '#........G#',
+        '#.........#',
+        '#.........#',
+        '###.O.O.###',
+        '#.........#',
+        '#..O...O..#',
+        '#.........#',
+        '#.........#',
+        '####...####',
+        '#####S#####',
         '###########',
       ],
       gates: [
-        { x: 3, y: 3, arms: 'N' },
-        { x: 5, y: 3, arms: 'SW' },
-        { x: 7, y: 3, arms: 'NSW' },
-        { x: 3, y: 5, arms: 'NW' },
-        { x: 5, y: 5, arms: 'ESW' },
-        { x: 7, y: 5, arms: 'ES' },
+        { x: 3, y: 5, arms: 'SW' },
+        { x: 5, y: 5, arms: 'NEW' },
+        { x: 7, y: 5, arms: 'NE' },
+        { x: 3, y: 7, arms: 'S' },
+        { x: 5, y: 7, arms: 'NW' },
+        { x: 7, y: 7, arms: 'NSW' },
+        { x: 4, y: 11, arms: 'S' },
+        { x: 6, y: 11, arms: 'NSW' },
+        { x: 3, y: 13, arms: 'NS' },
+        { x: 7, y: 13, arms: 'NES' },
       ],
     },
   ];
@@ -374,6 +410,9 @@
   let li = Math.min(save.last || 0, LEVELS.length - 1);
   let level, state, history, moves, facing, anim, pending, bump, cleared;
   let tile = 40, dpr = 1;
+  // 画面に見えるマスの数（横は9マス、縦は画面の高さから決める）。自分はいつも真ん中
+  const VW = 9;
+  let VH = 11;
 
   function stars(m, par) {
     if (par == null) return 1;
@@ -391,7 +430,7 @@
     state = level.initial;
     history = [];
     moves = 0;
-    facing = 'S';
+    facing = 'N';
     anim = null; pending = null; bump = null; cleared = false;
     save.last = i; persist();
     $('stageName').textContent = level.name;
@@ -411,11 +450,15 @@
     if (!level) return;
     dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
     const W = wrap.clientWidth, H = wrap.clientHeight;
-    tile = Math.max(16, Math.min(64, Math.floor(Math.min(W / level.w, H / level.h))));
-    canvas.style.width = tile * level.w + 'px';
-    canvas.style.height = tile * level.h + 'px';
-    canvas.width = Math.round(tile * level.w * dpr);
-    canvas.height = Math.round(tile * level.h * dpr);
+    tile = Math.max(16, Math.min(56, Math.floor(W / VW)));
+    VH = Math.floor(H / tile);
+    if (VH < 7) { tile = Math.max(16, Math.floor(H / 7)); VH = 7; }
+    VH = Math.min(15, VH);
+    if (VH % 2 === 0) VH -= 1;
+    canvas.style.width = tile * VW + 'px';
+    canvas.style.height = tile * VH + 'px';
+    canvas.width = Math.round(tile * VW * dpr);
+    canvas.height = Math.round(tile * VH * dpr);
   }
   window.addEventListener('resize', resize);
 
@@ -427,7 +470,7 @@
     const next = K.tryMove(level, state, dir);
     if (!next) { bump = { dir, t0: performance.now() }; return; }
     history.push(state);
-    anim = { from: state, to: next, t0: performance.now(), dur: next.turn ? 170 : 110 };
+    anim = { from: state, to: next, t0: performance.now(), dur: next.turn ? 190 : 140 };
     state = next;
     moves++;
     updateInfo();
@@ -442,7 +485,7 @@
   function reset() {
     if (cleared) return;
     anim = null; pending = null;
-    state = level.initial; history = []; moves = 0; facing = 'S';
+    state = level.initial; history = []; moves = 0; facing = 'N';
     updateInfo();
   }
   function onArrive() {
@@ -559,19 +602,41 @@
     }
   }
 
+  function drawEntrance() {
+    const { x, y } = level.start;
+    const [X, Y] = cellXY(x, y);
+    ctx.fillStyle = '#7b3b33';
+    ctx.fillRect(X + tile * .12, Y + tile * .2, tile * .76, tile * .6);
+    ctx.fillStyle = '#9c5148';
+    ctx.fillRect(X + tile * .18, Y + tile * .26, tile * .64, tile * .48);
+  }
+
   function frame(now) {
     if (level) {
       let t = 1;
       if (anim) {
         t = Math.min(1, (now - anim.t0) / anim.dur);
       }
+      const e = 1 - Math.pow(1 - t, 3); // 扉の回り方
+      // 歩く動きは一定の速さ（続けて歩いた時に止まって見えないように）
+      let px = state.px, py = state.py;
+      if (anim && t < 1) {
+        px = anim.from.px + (anim.to.px - anim.from.px) * t;
+        py = anim.from.py + (anim.to.py - anim.from.py) * t;
+      }
+      // 画面は自分を真ん中にして、まわりだけを見せる
+      const camX = px + .5 - VW / 2, camY = py + .5 - VH / 2;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, tile * level.w, tile * level.h);
-      for (let y = 0; y < level.h; y++) for (let x = 0; x < level.w; x++) {
+      ctx.fillStyle = '#0c0f17';
+      ctx.fillRect(0, 0, tile * VW, tile * VH);
+      ctx.setTransform(dpr, 0, 0, dpr, Math.round(-camX * tile * dpr), Math.round(-camY * tile * dpr));
+      const x0 = Math.floor(camX) - 1, y0 = Math.floor(camY) - 1;
+      for (let y = y0; y <= y0 + VH + 2; y++) for (let x = x0; x <= x0 + VW + 2; x++) {
+        if (x < 0 || y < 0 || x >= level.w || y >= level.h) continue;
         if (level.walls[y][x]) drawWall(x, y); else drawFloor(x, y);
       }
+      drawEntrance();
       drawGoal(now);
-      const e = 1 - Math.pow(1 - t, 3);
       level.gates.forEach((g, i) => {
         let angle = 0;
         if (anim && anim.to.turn && anim.to.turn.gate === i && t < 1) {
@@ -579,11 +644,6 @@
         }
         drawGate(i, state.arms[i], angle);
       });
-      let px = state.px, py = state.py;
-      if (anim && t < 1) {
-        px = anim.from.px + (anim.to.px - anim.from.px) * e;
-        py = anim.from.py + (anim.to.py - anim.from.py) * e;
-      }
       drawPlayer(px, py, now);
       if (anim && t >= 1) {
         anim = null;
@@ -617,7 +677,7 @@
       b.classList.add('on');
       move(b.dataset.dir);
       clearInterval(timer);
-      timer = setInterval(() => move(b.dataset.dir), 190);
+      timer = setInterval(() => move(b.dataset.dir), 150);
     });
     ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => b.addEventListener(ev, stop));
   });
