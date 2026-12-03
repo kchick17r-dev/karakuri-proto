@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#1c2131">
-<title>からくり塔（仮）｜回転扉の階</title>
+<title>からくり塔（仮）｜仕掛け集</title>
 <style>
   :root {
     --bg: #1c2131;
@@ -66,6 +66,11 @@
   .card p { color: var(--sub); font-size: 14px; line-height: 1.6; margin: 8px 0 16px; }
   .card .row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
   .card .primary { background: var(--accent); color: #2a1d05; font-weight: 700; }
+  .card { max-height: 92dvh; overflow-y: auto; }
+  button:disabled { opacity: .38; cursor: default; }
+  #message { position: absolute; top: 8px; left: 10px; right: 10px; text-align:center; color:var(--text); background:rgba(12,15,24,.8); border-radius:6px; padding:6px; pointer-events:none; }
+  #message:empty { display:none; }
+  #boardWrap { position:relative; }
   .list { display: flex; flex-direction: column; gap: 8px; margin: 12px 0 16px; }
   .list button { display: flex; justify-content: space-between; align-items: center; text-align: left; padding: 12px 14px; }
   .list .st { color: var(--accent); letter-spacing: 2px; }
@@ -88,10 +93,10 @@
 <div id="app">
   <header>
     <div>
-      <div class="title">からくり塔（仮）・回転扉の階</div>
+      <div class="title" id="worldName"></div>
       <div class="stage" id="stageName"></div>
     </div>
-    <button id="btnStages">ステージ</button>
+    <button id="btnStages">えらぶ</button>
   </header>
   <div class="info">
     <span>手数<b id="moves">0</b></span>
@@ -99,7 +104,7 @@
     <span>記録<b id="best">-</b></span>
   </div>
   <div class="hint" id="hint"></div>
-  <div id="boardWrap"><canvas id="board"></canvas></div>
+  <div id="boardWrap"><canvas id="board"></canvas><div id="message" role="status"></div></div>
   <div class="controls">
     <div class="side">
       <button id="btnUndo">1手もどす</button>
@@ -123,30 +128,264 @@
     <p id="clearText"></p>
     <div class="row">
       <button id="btnRetry">もう一度</button>
-      <button class="primary" id="btnNext">つぎの階へ</button>
+      <button class="primary" id="btnNext">つぎへ</button>
     </div>
   </div>
 </div>
 
 <div class="overlay" id="stageOverlay">
   <div class="card">
-    <h2>ステージ</h2>
+    <h2 id="selectTitle">えらぶ</h2><button id="btnBack">もどる</button>
     <div class="list" id="stageList"></div>
     <p style="margin:0">画面を上下左右になぞっても動けます（PCは矢印キー、Zで1手もどす、Rでやり直す）。</p>
     <div class="row" style="margin-top:14px"><button id="btnClose">とじる</button></div>
-    <div class="badge">試作 v0.7（2026-12-01 何もない所を歩く距離をなくした）</div>
+    
   </div>
 </div>
 
-<script>// からくり塔（仮）回転扉の階 — ゲームの決まり v2（画面とは別。ブラウザとNodeの両方で使う）
-//
-// 本家の回転扉の動き方に合わせた（調べ物\回転扉\仕組みのメモ.md）。
-// - 扉の軸は、マスの角（4つのマスが接する点）にある。軸そのものは通り道をふさがない。
-// - 扉の棒は、マスとマスの「境目」に沿って置かれ、その境目を越える動きだけをふさぐ。
-// - 棒の長さは1か2。形はL字（隣り合う2本）かT字（3本・長い棒は1本まで）。
-// - 棒を横から押して境目を越えると、扉全体が押した向きに90度回り、そのまま1歩進む。
-// - 回れるかどうかは、棒が通るマスが壁かどうかだけで決まる。自分がそのマスにいても回る。
-(function (root) {
+<script>(function (root) {
+  'use strict';
+  const ORDER = ['N', 'E', 'S', 'W'];
+  const DIRS = { N:[0,-1], E:[1,0], S:[0,1], W:[-1,0] };
+  const mods = [];
+  function register(mod) {
+    const methods = ['parse','initial','step','key','isGoal','instances','draw'];
+    if (!mod || !/^w[1-9]-[1-8]$/.test(mod.id) || mod.id !== `w${mod.world}-${mod.stage}` ||
+        !mod.title || !Array.isArray(mod.levels) || !mod.levels.length ||
+        methods.some(k=>typeof mod[k] !== 'function')) throw Error('登録する仕掛けの形が違います');
+    if (mods.some(m=>m.id===mod.id)) throw Error('登録済み: '+mod.id);
+    const ids = mod.levels.map(d=>d.id);
+    if(ids.some(id=>typeof id !== 'string' || !id) || new Set(ids).size!==ids.length) throw Error('登録するステージのIDが違います');
+    mods.push(mod); mods.sort((a,b)=>a.world-b.world || a.stage-b.stage);
+    return mod;
+  }
+  function parseMap(rows) {
+    if(!Array.isArray(rows) || !rows.length || typeof rows[0]!=='string' || !rows[0].length) throw Error('地図がありません');
+    const w=rows[0].length, h=rows.length, marks={}, walls=[], floors=[];
+    rows.forEach((row,y)=>{
+      if(typeof row!=='string' || row.length!==w) throw Error('地図の行の長さが違います: '+y);
+      walls[y]=[]; floors[y]=[];
+      [...row].forEach((c,x)=>{
+        walls[y][x]=c==='#'; floors[y][x]=c!=='#' && c!==' ';
+        if(c!=='.' && c!=='#' && c!==' ') (marks[c] ||= []).push({x,y});
+      });
+    });
+    return {w,h,walls,floors,marks,start:marks.S?.[0] || null,goal:marks.G?.[0] || null};
+  }
+  // full では全到達状態と逆向きの道を残し、行き止まりも調べる。
+  function solve(mod, level, options={}) {
+    const limit=options.limit ?? 2000000;
+    if(!Number.isInteger(limit) || limit<1) throw Error('探索上限は1以上の整数にしてください');
+    const ctx={blocked:options.blocked || new Set()};
+    const first=mod.initial(level), states=[first], prev=[null], reverse=[[]];
+    const seen=new Map([[mod.key(first),0]]), goals=[];
+    let target=-1, limited=false;
+    outer: for(let head=0;head<states.length;head++) {
+      const st=states[head];
+      if(mod.isGoal(level,st)) {
+        goals.push(head); if(target<0) target=head;
+        if(!options.full) break;
+      }
+      for(const dir of ORDER) {
+        const r=mod.step(level,st,dir,ctx);
+        if(!r) continue;
+        if(!r.state || !Array.isArray(r.used)) throw Error('step は state と used を返してください');
+        const k=mod.key(r.state);
+        let dest=seen.get(k);
+        if(dest===undefined) {
+          if(states.length>=limit) {limited=true;break outer;}
+          dest=states.length; seen.set(k,dest); states.push(r.state);
+          prev.push({from:head,dir}); reverse.push([]);
+        }
+        if(options.full) reverse[dest].push(head);
+      }
+    }
+    const path=[];
+    if(target>=0) for(let i=target;prev[i];i=prev[i].from) path.push(prev[i].dir);
+    path.reverse();
+    let deadEnds=null;
+    if(options.full && !limited) {
+      const reaches=new Uint8Array(states.length), queue=goals.slice();
+      for(const g of goals) reaches[g]=1;
+      for(let i=0;i<queue.length;i++) for(const from of reverse[queue[i]]) if(!reaches[from]) {reaches[from]=1;queue.push(from);}
+      deadEnds=states.length-queue.length;
+    }
+    return {found:target>=0,moves:target<0?null:path.length,path,explored:states.length,limited,deadEnds,states:options.full?states:undefined};
+  }
+  function checkLevel(mod, def) {
+    const errors=[], metrics={moves:null,path:[],instances:0,reachable:0,deadEnds:null,walkRatio:null,maxEmptyRun:0};
+    const error=(n,s)=>errors.push(n+': '+s);
+    try {
+      const level=mod.parse(def), instances=mod.instances(level), ids=instances.map(g=>g.id);
+      metrics.instances=ids.length;
+      if(new Set(ids).size!==ids.length) error(3,'仕掛けのIDが重なっています');
+      const checks=mod.checks || {}, limit=def.limit ?? mod.limit ?? 2000000;
+      const run=(blocked,full=false)=>solve(mod,level,{blocked,full,limit});
+      const sol=run(new Set(),true);
+      Object.assign(metrics,{moves:sol.moves,path:sol.path,reachable:sol.explored,deadEnds:sol.deadEnds});
+      if(sol.limited) error(0,'確かめきれない（探索上限 '+limit+'）');
+      if(!sol.found) error(0,'ゴールへ行けません');
+      for(const n of [1,2]) {
+        if(checks['c'+n]==='skip') {
+          if(!checks['c'+n+'Why']?.trim() || typeof checks.custom!=='function') error(n,'省略には理由とcustomの代わりの確かめが必要です');
+          continue;
+        }
+        const sets=n===1?[ids]:ids.map(id=>[id]);
+        for(const set of sets) {
+          const r=run(new Set(set));
+          if(r.limited) error(n,'確かめきれない: '+set.join(','));
+          else if(r.found) error(n,'使わずに解ける仕掛け: '+set.join(','));
+        }
+      }
+      if(sol.found) {
+        let st=mod.initial(level), walk=0, streak=0;
+        const used=new Set();
+        for(const d of sol.path) {
+          const r=mod.step(level,st,d,{blocked:new Set()}); st=r.state;
+          for(const id of r.used) {used.add(id);if(!ids.includes(id)) error(3,'知らない仕掛けID: '+id);}
+          if(r.used.length) streak=0;
+          else {walk++;streak++;metrics.maxEmptyRun=Math.max(metrics.maxEmptyRun,streak);}
+        }
+        for(const id of ids) if(!used.has(id)) error(3,'最短の道で使わない仕掛け: '+id);
+        metrics.walkRatio=sol.moves ? walk/sol.moves : 0;
+        const max=checks.emptyRun ?? 3;
+        if(!Number.isInteger(max) || max<0) error(4,'emptyRun は0以上の整数にしてください');
+        if(max!==3 && !checks.emptyRunWhy?.trim()) error(4,'歩く距離の変更理由がありません');
+        if(metrics.maxEmptyRun>max) error(4,'何もない所を続けて '+metrics.maxEmptyRun+' 手歩きます');
+      }
+      // 8: 迷いどころがある（1手や一本道で終わらない）。基本は6手以上、難しくは10手以上。
+      //    遊べる形の数が最短手数の3倍以上（別の道・まちがえる道がある）
+      if(sol.found) {
+        const minMoves=checks.minMoves ?? (def.id==='hard'?10:6), ratio=checks.minStatesRatio ?? 3;
+        if(checks.minMoves!=null && !checks.minMovesWhy?.trim()) error(8,'最短手数の下限を変える理由がありません');
+        if(checks.minStatesRatio!=null && !checks.minStatesRatioWhy?.trim()) error(8,'遊べる形の下限を変える理由がありません');
+        if(sol.moves<minMoves) error(8,'最短 '+sol.moves+' 手で終わります（'+minMoves+' 手以上にする）');
+        if(sol.explored<ratio*sol.moves) error(8,'遊べる形が '+sol.explored+' しかなく一本道です（最短 '+sol.moves+' 手の '+ratio+' 倍以上にする）');
+      }
+      if(mod.invariant) for(const st of sol.states) {
+        const msg=mod.invariant(level,st); if(msg) {error(5,msg);break;}
+      }
+      if(checks.custom) {
+        const T={assert:(ok,msg)=>{if(!ok) error(3,msg || 'custom の条件に合いません');}};
+        for(const msg of checks.custom(level,T) || []) error(3,msg);
+      }
+      if(def.id==='hard') {
+        const basic=mod.levels.find(d=>d.id==='basic');
+        if(!def.harder?.trim()) error(7,'難しくした説明がありません');
+        if(!basic) error(7,'基本がありません');
+        else {
+          const base=mod.parse(basic), s=solve(mod,base,{limit});
+          metrics.basicMoves=s.moves;
+          if(s.limited || !s.found) error(7,'基本の最短手数を確かめきれません');
+          else if(!(sol.moves>s.moves || ids.length>mod.instances(base).length)) error(7,'基本より手数か仕掛けを増やしてください');
+        }
+      }
+    } catch(e) { error(0,e.message); }
+    return {ok:errors.length===0,errors,metrics};
+  }
+  const api={mods,register,ORDER,DIRS,parseMap,solve,checkLevel};
+  if(typeof module!=='undefined' && module.exports) module.exports=api;
+  else root.Karakuri=api;
+})(typeof window!=='undefined'?window:globalThis);
+</script>
+<script>(function (K) {
+  // 端のケースを先に定義する。tests は土台の T だけを使う。
+  function tests(T) {
+    const assert = Object.assign((...args) => T.assert(...args), T);
+    const K = Door;
+const ROOM = ['#######', '#.....#', '#.....#', '#.....#', '#.....#', '#S...G#', '#######'];
+const lv = (map, arms) => K.parseLevel({ name: 't', map, gates: [{ x: 3, y: 3, arms }] });
+const at = (L, x, y) => ({ px: x, py: y, rot: L.initial.rot });
+
+// 1) L字の内側（棒と棒の間のマス）にいても、押せば回って進める（本人の指摘・本家の動き）
+{
+  const L = lv(ROOM, 'N1E1'); // 軸は (3,3) の左上の角。上の棒と右の棒
+  const r1 = K.tryMove(L, at(L, 3, 2), 'S'); // 内側のマス(3,2)から下へ：右の棒を押す
+  assert(r1 && r1.px === 3 && r1.py === 3 && r1.turn.cw === true, 'L字の内側から下へ押せない');
+  const r2 = K.tryMove(L, at(L, 3, 2), 'W'); // 内側のマス(3,2)から左へ：上の棒を押す
+  assert(r2 && r2.px === 2 && r2.py === 2 && r2.turn.cw === false, 'L字の内側から左へ押せない');
+}
+// 2) 回った後の棒の位置：右の棒を下へ押すと、上の棒は右へ、右の棒は下へ
+{
+  const L = lv(ROOM, 'N1E1');
+  const r = K.tryMove(L, at(L, 3, 2), 'S');
+  const em = K.edgeMap(L, r.rot);
+  assert(em.has('h:3,3') && em.has('v:3,3') && !em.has('v:3,2'), '回った後の棒の位置が違う');
+}
+// 3) 棒が通るマスが壁なら回らない（自分がいるマスは関係ない）
+{
+  const WALLED = ROOM.slice();
+  WALLED[2] = '#.#...#'; // (2,2) を壁に
+  const L = lv(WALLED, 'N1E1');
+  // 右の棒を下から上へ押す：上の棒が左上のマス(2,2)を通る → 壁なので回らない
+  assert.strictEqual(K.tryMove(L, at(L, 3, 3), 'N'), null, '壁を通って回ってしまう');
+  const L2 = lv(ROOM, 'N1E1');
+  const r = K.tryMove(L2, at(L2, 3, 3), 'N');
+  assert(r && r.turn.cw === false && r.px === 3 && r.py === 2, '壁が無いのに回らない');
+}
+// 4) 棒の無い境目は自由に通れる。軸の角そのものは通り道をふさがない
+{
+  const L = lv(ROOM, 'N1E1');
+  assert(K.tryMove(L, at(L, 3, 3), 'W'), '左下のマスへ行けない'); // (3,3)→(2,3)：棒の無い縦の境目
+  assert(K.tryMove(L, at(L, 2, 3), 'N'), '左上のマスへ行けない'); // (2,3)→(2,2)：棒の無い横の境目
+}
+// 5) 長い棒（2マス）は2マス目の境目でも押せる
+{
+  const L = lv(ROOM, 'N1E2');
+  const r = K.tryMove(L, at(L, 4, 2), 'S'); // 右の棒の2マス目 h:4,3 を上から押す
+  assert(r && r.turn && r.turn.cw === true, '長い棒の2マス目を押せない');
+}
+// 7) 扉どうしが近すぎる置き方は使えない（本家のジムでは、どの2つも回してぶつからない間がある）
+{
+  const BIG = ['###########', '#.........#', '#.........#', '#.........#', '#.........#', '#.........#', '#.........#', '#S.......G#', '###########'];
+  const two = (y2, a2) => K.parseLevel({ name: 't', map: BIG, gates: [{ x: 4, y: 3, arms: 'N1E1' }, { x: 4, y: y2, arms: a2 }] });
+  assert.throws(() => two(4, 'E1S1'), /近すぎる/); // 1マス違い（前の2F・3Fで起きていた形）
+  assert.throws(() => two(5, 'N2E1'), /近すぎる/); // 長い棒なら3マスは要る
+  assert.doesNotThrow(() => two(5, 'E1S1')); // 棒1＋棒1 → 2マス離れていればよい
+}
+// 6) 本家に無い形は使えない
+assert.throws(() => lv(ROOM, 'N1S1'), /本家に無い/);
+assert.throws(() => lv(ROOM, 'N2E2S1'), /本家に無い/);
+
+    const L = lv(ROOM, 'N1E1');
+    const st = at(L, 3, 2), before = JSON.stringify(st);
+    T.assert(mod.step(L, st, 'S', {blocked:new Set(['g0'])}) === null, '止めた扉が回る');
+    mod.step(L, st, 'S', {blocked:new Set()});
+    T.assert(JSON.stringify(st) === before, '元の状態が書き換わる');
+  }
+  function invariant(level, st) {
+    const pts = new Map();
+    let error = null;
+    level.gates.forEach((g,gi) => {
+      const mark = (x,y,solid) => {
+        const k=x+','+y, o=pts.get(k);
+        if(o && o.gate!==gi && (o.solid || solid)) error='扉がぶつかる形: '+k;
+        if(!o || solid) pts.set(k,{gate:gi,solid});
+      };
+      mark(g.x,g.y,true);
+      for(let i=0;i<4;i++) {
+        const [dx,dy]=K.DIRS[K.ORDER[(i+st.rot[gi])%4]];
+        for(let j=1;j<=g.len[i];j++) mark(g.x+dx*j,g.y+dy*j,j<g.len[i]);
+      }
+    });
+    return error;
+  }
+  function custom(level) {
+    const errors=[];
+    level.gates.forEach(g=>{
+      for(let i=0;i<4;i++) for(let j=0;j<g.len[i];j++) {
+        const cells=[
+          [[g.x-1,g.y-1-j],[g.x,g.y-1-j]],
+          [[g.x+j,g.y-1],[g.x+j,g.y]],
+          [[g.x-1,g.y+j],[g.x,g.y+j]],
+          [[g.x-1-j,g.y-1],[g.x-1-j,g.y]]
+        ][i];
+        if(cells.some(([x,y])=>Door.isWall(level,x,y))) errors.push('棒は床と床の間に置いてください: '+g.x+','+g.y);
+      }
+    });
+    return errors;
+  }
+  const Door = (function () {
   const ORDER = ['N', 'E', 'S', 'W'];
   const DIRS = { N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0] };
   // 回る時に棒が通るマス（扉の軸の右下のマスからの位置）。[今の向き][棒の何マス目]
@@ -154,7 +393,7 @@
   const SWEEP_ACW = [[[-1, -1], [-1, -2]], [[0, -1], [1, -1]], [[0, 0], [0, 1]], [[-1, 0], [-2, 0]]];
 
   function isWall(level, x, y) {
-    return x < 0 || y < 0 || x >= level.w || y >= level.h || level.walls[y][x];
+    return x < 0 || y < 0 || x >= level.w || y >= level.h || !level.floors[y][x];
   }
 
   // 棒の1マス分が乗っている境目の名前。v:x,y は (x-1,y)と(x,y)の間の縦の境目、h:x,y は (x,y-1)と(x,y)の間の横の境目
@@ -202,30 +441,15 @@
   }
 
   function parseLevel(def) {
-    const rows = def.map;
-    const h = rows.length;
-    const w = rows[0].length;
-    const walls = [];
-    let start = null;
-    let goal = null;
-    for (let y = 0; y < h; y++) {
-      if (rows[y].length !== w) throw new Error(def.name + ': 行の長さが違う y=' + y);
-      walls.push([]);
-      for (let x = 0; x < w; x++) {
-        const c = rows[y][x];
-        walls[y].push(c === '#');
-        if (c === 'S') start = { x, y };
-        if (c === 'G') goal = { x, y };
-      }
-    }
-    if (!start || !goal) throw new Error(def.name + ': S か G が無い');
+    const { w, h, walls, floors, marks, start, goal } = K.parseMap(def.map);
+    if (marks.S?.length !== 1 || marks.G?.length !== 1) throw new Error(def.name + ': S と G を1つずつ置いてください');
     const gates = def.gates.map(g => {
       const len = parseArms(g.arms);
       const shape = checkShape(len);
       if (!shape) throw new Error(def.name + ': 本家に無い扉の形 ' + g.arms);
       return { x: g.x, y: g.y, len, shape };
     });
-    const level = { name: def.name, hint: def.hint || '', w, h, walls, start, goal, gates };
+    const level = { name: def.name, hint: def.hint || '', w, h, walls, floors, start, goal, gates };
     const rot = gates.map(() => 0);
     // 本家と同じく、扉どうしは回してもぶつからない間をあける
     // （2つの軸の縦か横の離れ方が、それぞれのいちばん長い棒の長さを足した分以上）
@@ -294,285 +518,117 @@
     return st.px + ',' + st.py + '|' + st.rot.join('');
   }
 
-  // 最短の手数を幅優先で求める（星の基準に使う）
-  // frozen：回さない扉の番号の集まり（その扉は壁と同じ。ステージ作りで「その扉が要るか」を見るのに使う）
-  function solve(level, limit, frozen) {
-    limit = limit || 300000;
-    const prev = new Map();
-    prev.set(stateKey(level.initial), null);
-    let frontier = [level.initial];
-    let depth = 0;
-    while (frontier.length) {
-      const nextF = [];
-      for (const st of frontier) {
-        if (isGoal(level, st)) {
-          const path = [];
-          let k = stateKey(st);
-          while (prev.get(k)) { const p = prev.get(k); path.push(p.d); k = p.k; }
-          path.reverse();
-          return { moves: depth, path, explored: prev.size };
-        }
-        for (const d of ORDER) {
-          const ns = tryMove(level, st, d);
-          if (!ns) continue;
-          if (frozen && ns.turn && frozen.has(ns.turn.gate)) continue;
-          const k = stateKey(ns);
-          if (prev.has(k)) continue;
-          prev.set(k, { k: stateKey(st), d });
-          nextF.push(ns);
-        }
+
+    return {ORDER,DIRS,parseLevel,parseArms,checkShape,tryMove,isGoal,stateKey,edgeMap,segEdge,isWall};
+  })();
+  const mod = {
+    id:'w3-6',world:3,stage:6,title:'回転扉',kind:'本家どおり',memo:'W3-6 回転扉',
+    view:{mode:'follow'}, levels: [
+  {
+    "name": "基本",
+    "hint": "下の入口から上の出口へ。扉の棒を横から押すと、扉が回ってそのまま通れます。どの扉も回さないと進めません。",
+    "map": [
+      "#########",
+      "#G#######",
+      "#..######",
+      "#....#..#",
+      "#.......#",
+      "#####..##",
+      "######S##",
+      "#########"
+    ],
+    "gates": [
+      {
+        "x": 2,
+        "y": 3,
+        "arms": "E1S1W1"
+      },
+      {
+        "x": 4,
+        "y": 4,
+        "arms": "N1E1S1"
+      },
+      {
+        "x": 6,
+        "y": 5,
+        "arms": "E1S1W1"
       }
-      if (prev.size > limit) return null;
-      frontier = nextF;
-      depth++;
-    }
-    return null;
+    ],
+    "id": "basic"
+  },
+  {
+    "name": "難しく",
+    "hint": "扉が続きます。押す向きをまちがえると、回り道になるよ。行きどまったら「1手もどす」。",
+    "map": [
+      "#########",
+      "#G#######",
+      "#..######",
+      "#.....#.#",
+      "#.......#",
+      "######..#",
+      "#.......#",
+      "#.......#",
+      "#..######",
+      "#.....#.#",
+      "#.......#",
+      "######..#",
+      "######S##",
+      "#########"
+    ],
+    "gates": [
+      {
+        "x": 2,
+        "y": 3,
+        "arms": "N1E1W1"
+      },
+      {
+        "x": 5,
+        "y": 4,
+        "arms": "N1E1S1"
+      },
+      {
+        "x": 7,
+        "y": 6,
+        "arms": "N1E1W1"
+      },
+      {
+        "x": 4,
+        "y": 7,
+        "arms": "N1E1S1"
+      },
+      {
+        "x": 2,
+        "y": 8,
+        "arms": "N1E1W1"
+      },
+      {
+        "x": 5,
+        "y": 10,
+        "arms": "N1E1S1"
+      },
+      {
+        "x": 7,
+        "y": 11,
+        "arms": "N1E1W1"
+      }
+    ],
+    "id": "hard",
+    "harder": "扉が3つから7つに増え、押す向きを考える場所が続きます。"
   }
-
-  const api = { ORDER, DIRS, parseLevel, parseArms, checkShape, tryMove, isGoal, solve, stateKey, edgeMap, segEdge, isWall };
-  if (typeof module !== 'undefined' && module.exports) module.exports = api;
-  else root.Karakuri = api;
-})(typeof window !== 'undefined' ? window : globalThis);
-</script>
-<script>// 回転扉の階のステージ v7（壁 # ・床 . ・入口 S（下）・出口 G（上））
-// 扉 gates：x,y はそのマスの左上の角（扉の軸）。arms は棒の向きと長さ（N=上 E=右 S=下 W=左、1か2マス）
-// 仕切り（すき間＋T字の扉）と通路（左右に分ける扉）を部屋を挟まずジグザグに重ねた（design7.cjs）。地図はオリジナル。
-// どの扉も回さないとゴールできず、最初の棒は床と床の間、最短の道で何もない所を続けて歩くのは3手まで（check.cjs）
-(function (root) {
-  const LEVELS = [
-    {
-      name: '1F はじめての回転扉',
-      hint: '下の入口から上の出口へ。扉の棒を横から押すと、扉が回ってそのまま通れます。どの扉も回さないと進めません。',
-      map: [
-        '#########',
-        '#G#######',
-        '#..######',
-        '#....#..#',
-        '#.......#',
-        '#####..##',
-        '######S##',
-        '#########',
-      ],
-      gates: [
-        { x: 2, y: 3, arms: 'E1S1W1' },
-        { x: 4, y: 4, arms: 'N1E1S1' },
-        { x: 6, y: 5, arms: 'E1S1W1' },
-      ],
+],
+    parse:Door.parseLevel,
+    initial:level=>({px:level.start.x,py:level.start.y,rot:level.gates.map(()=>0)}),
+    key:Door.stateKey,isGoal:Door.isGoal,
+    instances:level=>level.gates.map((g,i)=>({id:'g'+i,label:'扉 ('+g.x+','+g.y+')'})),
+    step(level,st,dir,ctx={blocked:new Set()}) {
+      if(!K.DIRS[dir]) return null;
+      const next=Door.tryMove(level,st,dir);
+      if(!next || (next.turn && ctx.blocked?.has('g'+next.turn.gate))) return null;
+      return {state:{px:next.px,py:next.py,rot:next.rot},used:next.turn?['g'+next.turn.gate]:[],turn:next.turn};
     },
-    {
-      name: '2F 五つの扉',
-      hint: '通路の真ん中の扉が、通路を左右に分けています。どちらの棒を押せば、次のすき間へ行けるかな。',
-      map: [
-        '#########',
-        '##G######',
-        '##..#####',
-        '#.......#',
-        '#.......#',
-        '######..#',
-        '#..#....#',
-        '#.......#',
-        '#..######',
-        '#S#######',
-        '#########',
-      ],
-      gates: [
-        { x: 3, y: 3, arms: 'E1S1W1' },
-        { x: 5, y: 4, arms: 'N1S1W1' },
-        { x: 7, y: 5, arms: 'N1E1W1' },
-        { x: 5, y: 7, arms: 'N1S1W1' },
-        { x: 2, y: 8, arms: 'E1S1W1' },
-      ],
-    },
-    {
-      name: '3F 七つの扉',
-      hint: '扉が続きます。押す向きをまちがえると、回り道になるよ。行きどまったら「1手もどす」。',
-      map: [
-        '#########',
-        '#G#######',
-        '#..######',
-        '#.....#.#',
-        '#.......#',
-        '######..#',
-        '#.......#',
-        '#.......#',
-        '#..######',
-        '#.....#.#',
-        '#.......#',
-        '######..#',
-        '######S##',
-        '#########',
-      ],
-      gates: [
-        { x: 2, y: 3, arms: 'N1E1W1' },
-        { x: 5, y: 4, arms: 'N1E1S1' },
-        { x: 7, y: 6, arms: 'N1E1W1' },
-        { x: 4, y: 7, arms: 'N1E1S1' },
-        { x: 2, y: 8, arms: 'N1E1W1' },
-        { x: 5, y: 10, arms: 'N1E1S1' },
-        { x: 7, y: 11, arms: 'N1E1W1' },
-      ],
-    },
-  ];
-  if (typeof module !== 'undefined' && module.exports) module.exports = LEVELS;
-  else root.KARAKURI_LEVELS = LEVELS;
-})(typeof window !== 'undefined' ? window : globalThis);
-</script>
-<script>
-(function () {
-  const K = window.Karakuri;
-  const LEVELS = window.KARAKURI_LEVELS.map(def => K.parseLevel(def));
-  const PARS = LEVELS.map(l => { const r = K.solve(l); return r ? r.moves : null; });
-  const SAVE_KEY = 'karakuri-proto-v1';
-  let save = {};
-  try { save = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}'); } catch (e) { save = {}; }
-
-  const $ = id => document.getElementById(id);
-  const canvas = $('board');
-  const ctx = canvas.getContext('2d');
-  const wrap = $('boardWrap');
-
-  let li = Math.min(save.last || 0, LEVELS.length - 1);
-  let level, state, history, moves, facing, anim, pending, bump, cleared;
-  let tile = 40, dpr = 1;
-  // 画面に見えるマスの数（横は9マス、縦は画面の高さから決める）。自分はいつも真ん中
-  const VW = 9;
-  let VH = 11;
-
-  function stars(m, par) {
-    if (par == null) return 1;
-    if (m <= par) return 3;
-    if (m <= Math.ceil(par * 1.5)) return 2;
-    return 1;
-  }
-  function starHtml(n) {
-    return '★'.repeat(n) + '<span class="off">' + '★'.repeat(3 - n) + '</span>';
-  }
-
-  function load(i) {
-    li = i;
-    level = LEVELS[i];
-    state = level.initial;
-    history = [];
-    moves = 0;
-    facing = 'N';
-    anim = null; pending = null; bump = null; cleared = false;
-    save.last = i; persist();
-    $('stageName').textContent = level.name;
-    $('hint').textContent = level.hint;
-    $('par').textContent = PARS[i] == null ? '-' : PARS[i];
-    updateInfo();
-    resize();
-  }
-  function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) {} }
-  function updateInfo() {
-    $('moves').textContent = moves;
-    const b = save['best' + li];
-    $('best').textContent = b == null ? '-' : b;
-  }
-
-  function resize() {
-    if (!level) return;
-    dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
-    const W = wrap.clientWidth, H = wrap.clientHeight;
-    tile = Math.max(16, Math.min(56, Math.floor(W / VW)));
-    VH = Math.floor(H / tile);
-    if (VH < 7) { tile = Math.max(16, Math.floor(H / 7)); VH = 7; }
-    VH = Math.min(15, VH);
-    if (VH % 2 === 0) VH -= 1;
-    canvas.style.width = tile * VW + 'px';
-    canvas.style.height = tile * VH + 'px';
-    canvas.width = Math.round(tile * VW * dpr);
-    canvas.height = Math.round(tile * VH * dpr);
-  }
-  window.addEventListener('resize', resize);
-
-  // ---- 動かす ----
-  function move(dir) {
-    if (cleared) return;
-    if (anim) { pending = dir; return; }
-    facing = dir;
-    const next = K.tryMove(level, state, dir);
-    if (!next) { bump = { dir, t0: performance.now() }; return; }
-    history.push(state);
-    anim = { from: state, to: next, t0: performance.now(), dur: next.turn ? 190 : 140 };
-    state = next;
-    moves++;
-    updateInfo();
-  }
-  function undo() {
-    if (cleared || !history.length) return;
-    anim = null; pending = null;
-    state = history.pop();
-    moves = Math.max(0, moves - 1);
-    updateInfo();
-  }
-  function reset() {
-    if (cleared) return;
-    anim = null; pending = null;
-    state = level.initial; history = []; moves = 0; facing = 'N';
-    updateInfo();
-  }
-  function onArrive() {
-    if (K.isGoal(level, state)) {
-      cleared = true;
-      const par = PARS[li];
-      const best = save['best' + li];
-      if (best == null || moves < best) save['best' + li] = moves;
-      persist(); updateInfo();
-      const n = stars(moves, par);
-      $('clearStars').innerHTML = starHtml(n);
-      const last = li === LEVELS.length - 1;
-      $('clearText').innerHTML = '手数 ' + moves + '（最短 ' + par + '）' +
-        (n < 3 ? '<br>最短の手数で、星3つをねらえます。' : '<br>最短の手数です。') +
-        (last ? '<br><br>試作はここまでです。遊んでみた感想を教えてください。' : '');
-      $('btnNext').textContent = last ? '1Fから' : 'つぎの階へ';
-      setTimeout(() => $('clearOverlay').classList.add('show'), 180);
-    }
-  }
-
-  // ---- 描く ----
-  const DIRV = K.DIRS;
-  function cellXY(x, y) { return [x * tile, y * tile]; }
-
-  function drawFloor(x, y) {
-    const [X, Y] = cellXY(x, y);
-    ctx.fillStyle = (x + y) % 2 ? '#e9dcbd' : '#efe4c9';
-    ctx.fillRect(X, Y, tile, tile);
-    ctx.strokeStyle = 'rgba(150,120,70,.18)';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(X + .5, Y + .5, tile - 1, tile - 1);
-  }
-  function drawWall(x, y) {
-    const [X, Y] = cellXY(x, y);
-    ctx.fillStyle = '#323849';
-    ctx.fillRect(X, Y, tile, tile);
-    ctx.fillStyle = '#434a60';
-    ctx.fillRect(X + 2, Y + 2, tile - 4, tile * .55);
-    ctx.fillStyle = 'rgba(255,255,255,.06)';
-    ctx.fillRect(X + 2, Y + 2, tile - 4, 3);
-  }
-  function drawGoal(now) {
-    const { x, y } = level.goal;
-    const [X, Y] = cellXY(x, y);
-    const pulse = .5 + .5 * Math.sin(now / 380);
-    ctx.fillStyle = 'rgba(224,162,58,' + (.18 + .22 * pulse) + ')';
-    ctx.fillRect(X + 1, Y + 1, tile - 2, tile - 2);
-    const s = tile * .16;
-    for (let i = 0; i < 4; i++) {
-      ctx.fillStyle = i % 2 ? '#7a5a2a' : '#94703a';
-      ctx.fillRect(X + tile * .18 + i * s, Y + tile * .82 - (i + 1) * s, tile * .64 - i * s, s);
-    }
-  }
-  function roundRect(x, y, w, h, r) {
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.arcTo(x + w, y, x + w, y + h, r);
-    ctx.arcTo(x + w, y + h, x, y + h, r);
-    ctx.arcTo(x, y + h, x, y, r);
-    ctx.arcTo(x, y, x + w, y, r);
-    ctx.closePath();
-  }
-  // 扉：軸はマスの角（左上の角）、棒はマスの境目に沿って、長さ1か2マス
+    tests,invariant,checks:{custom},
+    draw(R,level,st,anim) {
+      const ctx=R.ctx,tile=R.tile,DIRV=K.DIRS,roundRect=R.roundRect;
   function drawGate(i, rot, angle) {
     const g = level.gates[i];
     const cx = g.x * tile, cy = g.y * tile;
@@ -605,7 +661,197 @@
     ctx.fillStyle = '#e6be66';
     ctx.beginPath(); ctx.arc(cx, cy, tile * .07, 0, Math.PI * 2); ctx.fill();
   }
-  function drawPlayer(px, py, now) {
+
+      for(let y=0;y<level.h;y++) for(let x=0;x<level.w;x++) {
+        if(level.walls[y][x]) R.wall(x,y); else if(level.floors[y][x]) R.floor(x,y);
+      }
+      R.entrance(level.start.x,level.start.y);
+      R.goal(level.goal.x,level.goal.y,R.now);
+      level.gates.forEach((g,i)=>{
+        let angle=0;
+        if(anim?.result.turn?.gate===i) angle=(anim.result.turn.cw?-1:1)*Math.PI/2*(1-anim.e);
+        drawGate(i,st.rot[i],angle);
+      });
+      R.player(R.px,R.py,R.facing,R.now);
+    }
+  };
+  K.register(mod);
+})(typeof window !== 'undefined' ? window.Karakuri : require('../core/core.js'));
+</script>
+<script>
+(function () {
+  const K = window.Karakuri;
+  const LEVELS = K.mods.flatMap(mod => mod.levels.map(def => ({mod,def})));
+  const PARS = [];
+  const SAVE_KEY = 'karakuri-shikake-v1';
+  let save = {};
+  try { const data=JSON.parse(localStorage.getItem(SAVE_KEY) || '{}'); if(data && typeof data==='object' && !Array.isArray(data)) save=data; } catch(e) {}
+  if(!save.best || typeof save.best!=='object' || Array.isArray(save.best)) save.best={};
+
+  const $ = id => document.getElementById(id);
+  const canvas = $('board');
+  const ctx = canvas.getContext('2d');
+  const wrap = $('boardWrap');
+
+  let li = LEVELS.findIndex(e => e.mod.id===save.last?.id && e.def.id===save.last?.levelId);
+  if(li<0) li=0;
+  let mod, def, clearTimer, messageUntil=0;
+  let level, state, history, moves, facing, anim, pending, bump, cleared;
+  let tile = 40, dpr = 1;
+  // 画面に見えるマスの数（横は9マス、縦は画面の高さから決める）。自分はいつも真ん中
+  let VW = 9;
+  let VH = 11;
+
+  function stars(m, par) {
+    if (par == null) return 1;
+    if (m <= par) return 3;
+    if (m <= Math.ceil(par * 1.5)) return 2;
+    return 1;
+  }
+  function starHtml(n) {
+    return '★'.repeat(n) + '<span class="off">' + '★'.repeat(3 - n) + '</span>';
+  }
+
+  function load(i) {
+    li = i;
+    ({mod,def}=LEVELS[i]);
+    level = mod.parse(def);
+    state = mod.initial(level);
+    if(PARS[i]===undefined) { const r=K.solve(mod,level); PARS[i]=r.found && !r.limited?r.moves:null; }
+    clearTimeout(clearTimer);
+    $('clearOverlay').classList.remove('show');
+    $('stageOverlay').classList.remove('show');
+    $('message').textContent='';
+    messageUntil=0;
+    history = [];
+    moves = 0;
+    facing = 'N';
+    anim = null; pending = null; bump = null; cleared = false;
+    save.last = {id:mod.id,levelId:def.id}; persist();
+    $('worldName').textContent = 'ワールド'+mod.world+'・ジム'+mod.stage;
+    $('stageName').textContent = mod.title+'（'+def.name+'）';
+    $('hint').textContent = def.hint || '';
+    $('par').textContent = PARS[i] == null ? '-' : PARS[i];
+    updateInfo();
+    resize();
+  }
+  function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) {} }
+  function updateInfo() {
+    $('moves').textContent = moves;
+    const b = save.best[mod.id+'/'+def.id];
+    $('best').textContent = b == null ? '-' : b;
+  }
+
+  function resize() {
+    if (!level) return;
+    dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+    const W = wrap.clientWidth, H = wrap.clientHeight;
+    VW=9;
+    tile = Math.max(1, Math.min(56, Math.floor(W / VW)));
+    VH = Math.floor(H / tile);
+    if (VH < 7) { tile = Math.max(16, Math.floor(H / 7)); VH = 7; }
+    VH = Math.min(15, VH);
+    if (VH % 2 === 0) VH -= 1;
+    if(mod.view?.mode==='fit') {
+      VW=level.w; VH=level.h;
+      tile=Math.max(1,Math.floor(Math.min(W/VW,H/VH,56)));
+    }
+    canvas.style.width = tile * VW + 'px';
+    canvas.style.height = tile * VH + 'px';
+    canvas.width = Math.round(tile * VW * dpr);
+    canvas.height = Math.round(tile * VH * dpr);
+  }
+  window.addEventListener('resize', resize);
+
+  // ---- 動かす ----
+  function move(dir) {
+    if (cleared || $('stageOverlay').classList.contains('show')) return;
+    if (anim) { pending = dir; return; }
+    facing = dir;
+    const result = mod.step(level, state, dir, {blocked:new Set()});
+    const next = result?.state;
+    if (!next) { bump = { dir, t0: performance.now() }; return; }
+    history.push(state);
+    anim = { from: state, to: next, t0: performance.now(), dur: result.used.length ? 190 : 140, result, path:[{x:state.px,y:state.py}, ...(result.path?.length ? result.path : [{x:next.px,y:next.py}])] };
+    state = next;
+    if(result.msg) { $('message').textContent=result.msg; messageUntil=performance.now()+1800; }
+    moves++;
+    updateInfo();
+  }
+  function undo() {
+    if (cleared || !history.length) return;
+    anim = null; pending = null;
+    state = history.pop();
+    moves = Math.max(0, moves - 1);
+    updateInfo();
+  }
+  function reset() {
+    if(cleared) { load(li); return; }
+    anim = null; pending = null;
+    state = mod.initial(level); history = []; moves = 0; facing = 'N';
+    bump=null; $('message').textContent='';
+    updateInfo();
+  }
+  function onArrive() {
+    if (mod.isGoal(level, state)) {
+      cleared = true;
+      const par = PARS[li];
+      const best = save.best[mod.id+'/'+def.id];
+      if (best == null || moves < best) save.best[mod.id+'/'+def.id] = moves;
+      persist(); updateInfo();
+      const n = stars(moves, par);
+      $('clearStars').innerHTML = starHtml(n);
+      const last = li === LEVELS.length - 1;
+      $('clearText').innerHTML = '手数 ' + moves + '（最短 ' + par + '）' +
+        (n < 3 ? '<br>最短の手数で、星3つをねらえます。' : '<br>最短の手数です。') +
+        (last ? '<br><br>試作はここまでです。遊んでみた感想を教えてください。' : '');
+      $('btnNext').textContent = 'つぎへ';
+      clearTimer=setTimeout(() => $('clearOverlay').classList.add('show'), 180);
+    }
+  }
+
+  // ---- 描く ----
+  const DIRV = K.DIRS;
+  function cellXY(x, y) { return [x * tile, y * tile]; }
+
+  function drawFloor(x, y) {
+    const [X, Y] = cellXY(x, y);
+    ctx.fillStyle = (x + y) % 2 ? '#e9dcbd' : '#efe4c9';
+    ctx.fillRect(X, Y, tile, tile);
+    ctx.strokeStyle = 'rgba(150,120,70,.18)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(X + .5, Y + .5, tile - 1, tile - 1);
+  }
+  function drawWall(x, y) {
+    const [X, Y] = cellXY(x, y);
+    ctx.fillStyle = '#323849';
+    ctx.fillRect(X, Y, tile, tile);
+    ctx.fillStyle = '#434a60';
+    ctx.fillRect(X + 2, Y + 2, tile - 4, tile * .55);
+    ctx.fillStyle = 'rgba(255,255,255,.06)';
+    ctx.fillRect(X + 2, Y + 2, tile - 4, 3);
+  }
+  function drawGoal(x,y,now) {
+    const [X, Y] = cellXY(x, y);
+    const pulse = .5 + .5 * Math.sin(now / 380);
+    ctx.fillStyle = 'rgba(224,162,58,' + (.18 + .22 * pulse) + ')';
+    ctx.fillRect(X + 1, Y + 1, tile - 2, tile - 2);
+    const s = tile * .16;
+    for (let i = 0; i < 4; i++) {
+      ctx.fillStyle = i % 2 ? '#7a5a2a' : '#94703a';
+      ctx.fillRect(X + tile * .18 + i * s, Y + tile * .82 - (i + 1) * s, tile * .64 - i * s, s);
+    }
+  }
+  function roundRect(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+  function drawPlayer(px, py, facing, now) {
     let ox = 0, oy = 0;
     if (bump) {
       const t = (now - bump.t0) / 140;
@@ -631,8 +877,7 @@
     }
   }
 
-  function drawEntrance() {
-    const { x, y } = level.start;
+  function drawEntrance(x,y) {
     const [X, Y] = cellXY(x, y);
     ctx.fillStyle = '#7b3b33';
     ctx.fillRect(X + tile * .12, Y + tile * .2, tile * .76, tile * .6);
@@ -650,30 +895,26 @@
       // 歩く動きは一定の速さ（続けて歩いた時に止まって見えないように）
       let px = state.px, py = state.py;
       if (anim && t < 1) {
-        px = anim.from.px + (anim.to.px - anim.from.px) * t;
-        py = anim.from.py + (anim.to.py - anim.from.py) * t;
+        const f=t*(anim.path.length-1), i=Math.min(Math.floor(f),anim.path.length-2), u=f-i;
+        const a=anim.path[i], b=anim.path[i+1];
+        px=a.x+(b.x-a.x)*u; py=a.y+(b.y-a.y)*u;
       }
       // 画面は自分を真ん中にして、まわりだけを見せる
-      const camX = px + .5 - VW / 2, camY = py + .5 - VH / 2;
+      const fit=mod.view?.mode==='fit';
+      const camX = fit?0:px+.5-VW/2, camY = fit?0:py+.5-VH/2;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.fillStyle = '#0c0f17';
       ctx.fillRect(0, 0, tile * VW, tile * VH);
       ctx.setTransform(dpr, 0, 0, dpr, Math.round(-camX * tile * dpr), Math.round(-camY * tile * dpr));
-      const x0 = Math.floor(camX) - 1, y0 = Math.floor(camY) - 1;
-      for (let y = y0; y <= y0 + VH + 2; y++) for (let x = x0; x <= x0 + VW + 2; x++) {
-        if (x < 0 || y < 0 || x >= level.w || y >= level.h) continue;
-        if (level.walls[y][x]) drawWall(x, y); else drawFloor(x, y);
+      const R={ctx,tile,px,py,facing,now,floor:drawFloor,wall:drawWall,goal:drawGoal,entrance:drawEntrance,player:drawPlayer,roundRect,
+        text(x,y,text) { ctx.fillStyle='#f3ead7';ctx.font=(tile*.32)+'px sans-serif';ctx.textAlign='center';ctx.fillText(text,(x+.5)*tile,(y+.6)*tile); }};
+      mod.draw(R,level,state,anim?{...anim,t,e}:null);
+      if(mod.fog) for(let y=0;y<level.h;y++) for(let x=0;x<level.w;x++) {
+        if(level.floors && !level.floors[y][x] && !level.walls[y][x]) continue;
+        const darkness=Math.max(0,Math.min(1,mod.fog(level,state,x,y)));
+        if(darkness) {ctx.fillStyle='rgba(0,0,0,'+darkness+')';ctx.fillRect(x*tile,y*tile,tile,tile);}
       }
-      drawEntrance();
-      drawGoal(now);
-      level.gates.forEach((g, i) => {
-        let angle = 0;
-        if (anim && anim.to.turn && anim.to.turn.gate === i && t < 1) {
-          angle = (anim.to.turn.cw ? -1 : 1) * (Math.PI / 2) * (1 - e);
-        }
-        drawGate(i, state.rot[i], angle);
-      });
-      drawPlayer(px, py, now);
+      if(messageUntil && now>messageUntil) { $('message').textContent='';messageUntil=0; }
       if (anim && t >= 1) {
         anim = null;
         onArrive();
@@ -729,24 +970,50 @@
     $('clearOverlay').classList.remove('show');
     load(li === LEVELS.length - 1 ? 0 : li + 1);
   });
+  let selectionWorld=null, selectionMod=null;
+  function menuButton(label, action, disabled=false) {
+    const b=document.createElement('button'); b.textContent=label;b.disabled=disabled;
+    b.addEventListener('click',action);$('stageList').appendChild(b);
+  }
+  function renderMenu() {
+    $('stageList').replaceChildren();
+    $('btnBack').hidden=selectionWorld===null;
+    if(selectionWorld===null) {
+      $('selectTitle').textContent='ワールドをえらぶ';
+      for(let w=1;w<=9;w++) menuButton('ワールド'+w,()=>{selectionWorld=w;renderMenu();});
+    } else if(!selectionMod) {
+      $('selectTitle').textContent='ワールド'+selectionWorld+'・ジムをえらぶ';
+      for(let stage=1;stage<=8;stage++) {
+        const m=K.mods.find(m=>m.world===selectionWorld && m.stage===stage);
+        menuButton('ジム'+stage+'　'+(m?m.title:'まだ'),()=>{selectionMod=m;renderMenu();},!m);
+      }
+    } else {
+      $('selectTitle').textContent=selectionMod.title;
+      for(const d of selectionMod.levels) {
+        const best=save.best[selectionMod.id+'/'+d.id];
+        const index=LEVELS.findIndex(e=>e.mod===selectionMod && e.def===d);
+        if(best!=null && PARS[index]===undefined) {
+          const r=K.solve(selectionMod,selectionMod.parse(d));
+          PARS[index]=r.found && !r.limited?r.moves:null;
+        }
+        menuButton(d.name+(best==null?'':'　記録 '+best+' 手 '+ '★'.repeat(stars(best,PARS[index]))),()=>load(index));
+      }
+    }
+  }
   function openStages() {
-    const list = $('stageList');
-    list.innerHTML = '';
-    LEVELS.forEach((l, i) => {
-      const b = document.createElement('button');
-      const best = save['best' + i];
-      const n = best == null ? 0 : stars(best, PARS[i]);
-      b.innerHTML = '<span>' + l.name + '</span><span class="st">' + (best == null ? '' : '★'.repeat(n)) + '</span>';
-      b.addEventListener('click', () => { $('stageOverlay').classList.remove('show'); load(i); });
-      list.appendChild(b);
-    });
+    pending=null; selectionWorld=null;selectionMod=null;renderMenu();
     $('stageOverlay').classList.add('show');
   }
+  $('btnBack').addEventListener('click',()=>{if(selectionMod) selectionMod=null;else selectionWorld=null;renderMenu();});
   $('btnStages').addEventListener('click', openStages);
   $('btnClose').addEventListener('click', () => $('stageOverlay').classList.remove('show'));
 
   // 試験用（画面の確かめに使う）
-  window.__karakuri = { move, undo, reset, load, get state() { return state; }, get moves() { return moves; }, get cleared() { return cleared; }, PARS, LEVELS };
+  window.__karakuri = { move, undo, reset, load(id,levelId) {
+    const i=LEVELS.findIndex(e=>e.mod.id===id && e.def.id===levelId);
+    if(i<0) throw Error('ステージがありません: '+id+'/'+levelId);
+    load(i);
+  }, get busy() { return !!anim; }, get current() { return {id:mod.id,levelId:def.id}; }, get state() { return state; }, get moves() { return moves; }, get cleared() { return cleared; }, PARS, LEVELS };
 
   load(li);
   requestAnimationFrame(frame);
