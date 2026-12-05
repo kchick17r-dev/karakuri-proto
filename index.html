@@ -3615,6 +3615,8 @@ const mod={id:'w3-8',world:3,stage:8,input:{queue:'drop'},title:'一筆書きの
       for(const d of dirs){const r=mod.step(l,state,d);if(!r){delete records[id];persist();return;}state=r.state;}
       const token=++generation;status.restoring=true;
       try{
+        // 開いた時の一覧が閉じるまで待つ（一覧が開いている間は動けないので、ここで再生すると途中の記録が消える）
+        while(document.getElementById('stageOverlay')?.classList.contains('show')){if(token!==generation||key()!==id)return;await frame();}
         for(const d of dirs){
           if(token!==generation||key()!==id)return;
           const before=ui.moves;ui.move(d);
@@ -9172,6 +9174,7 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
   }, get busy() { return !!anim; }, get current() { return {id:mod.id,levelId:def.id}; }, get state() { return state; }, get moves() { return moves; }, get cleared() { return cleared; }, PARS, LEVELS };
 
   load(li);
+  openStages(); // 開いた時は、ワールドの一覧から始める（とじると、前に遊んだステージ）
   requestAnimationFrame(frame);
 })();
 </script>
