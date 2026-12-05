@@ -65,6 +65,8 @@
     text-align: center; box-shadow: 0 20px 50px rgba(0,0,0,.4);
   }
   .card h2 { margin: 0 0 6px; font-size: 24px; }
+  .nowrap { white-space: nowrap; }
+  #selectTitle .note { display: block; margin-top: 4px; font-size: 14px; font-weight: normal; color: var(--sub); }
   .stars { font-size: 34px; letter-spacing: 6px; color: var(--accent); margin: 6px 0; }
   .stars .off { color: #4a5068; }
   .card p { color: var(--sub); font-size: 14px; line-height: 1.6; margin: 8px 0 16px; }
@@ -8799,12 +8801,18 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
   };K.register(mod);
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
 </script>
+<script>window.KARAKURI_WORLD_NOTES={"1":"赤・緑／ファイアレッド","2":"金・銀","3":"ルビー・サファイア","4":"ダイヤモンド・パール","5":"ブラック・ホワイト","6":"ブラック2・ホワイト2","7":"X・Y","8":"ソード・シールド","9":"スカーレット・バイオレット"};</script>
 <script>
 (function () {
   const K = window.Karakuri;
   const LEVELS = K.mods.flatMap(mod => mod.levels.map(def => ({mod,def})));
   const PARS = [];
   const SAVE_KEY = 'karakuri-shikake-v1';
+  // ワールドの名前。作る時に外から書き添えを入れた版（node build.cjs memo）だけ、番号の後ろに（…）が付く
+  const NOTES = window.KARAKURI_WORLD_NOTES || {};
+  const note = w => NOTES[w] ? '（'+NOTES[w]+'）' : '';
+  const worldLabel = w => 'ワールド'+w+note(w);
+  const span = (cls,text) => Object.assign(document.createElement('span'),{className:cls,textContent:text});
   let save = {};
   try { const data=JSON.parse(localStorage.getItem(SAVE_KEY) || '{}'); if(data && typeof data==='object' && !Array.isArray(data)) save=data; } catch(e) {}
   if(!save.best || typeof save.best!=='object' || Array.isArray(save.best)) save.best={};
@@ -8853,7 +8861,7 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
     anim = null; pending = null; bump = null; cleared = false; sw = null;
     for (const stop of [...holds]) stop();
     save.last = {id:mod.id,levelId:def.id}; persist();
-    $('worldName').textContent = 'ワールド'+mod.world+'・ジム'+mod.stage;
+    $('worldName').replaceChildren('ワールド'+mod.world, span('nowrap',note(mod.world)+'・ジム'+mod.stage)); // 折り返すのは書き添えの前だけ
     $('stageName').textContent = mod.title+'（'+def.name+'）';
     $('hint').textContent = def.hint || '';
     $('par').textContent = PARS[i] == null ? '-' : PARS[i];
@@ -9127,9 +9135,10 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
     $('btnBack').hidden=selectionWorld===null;
     if(selectionWorld===null) {
       $('selectTitle').textContent='ワールドをえらぶ';
-      for(let w=1;w<=9;w++) menuButton('ワールド'+w,()=>{selectionWorld=w;renderMenu();});
+      for(let w=1;w<=9;w++) menuButton(worldLabel(w),()=>{selectionWorld=w;renderMenu();});
     } else if(!selectionMod) {
-      $('selectTitle').textContent='ワールド'+selectionWorld+'・ジムをえらぶ';
+      $('selectTitle').replaceChildren('ワールド'+selectionWorld+'・ジムをえらぶ');
+      if(NOTES[selectionWorld]) $('selectTitle').append(span('note',NOTES[selectionWorld]));
       for(let stage=1;stage<=8;stage++) {
         const m=K.mods.find(m=>m.world===selectionWorld && m.stage===stage);
         menuButton('ジム'+stage+'　'+(m?m.title:'まだ'),()=>{selectionMod=m;renderMenu();},!m);
