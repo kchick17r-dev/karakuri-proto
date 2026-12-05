@@ -81,6 +81,20 @@
   .list button { display: flex; justify-content: space-between; align-items: center; text-align: left; padding: 12px 14px; }
   .list .st { color: var(--accent); letter-spacing: 2px; }
   .badge { font-size: 11px; color: var(--sub); margin-top: 10px; }
+  /* ワールドの一覧の上：後から、レベル・あいぼう（選んだモンスター）・ジムリーダー役とのバトルを置く場所（子ゴール4-2・7-3） */
+  #topSlot { border: 1px dashed #4a5068; border-radius: 12px; padding: 12px; margin-top: 12px; font-size: 12px; line-height: 1.6; color: var(--sub); }
+  #selectNote { margin: 8px 0 0; font-size: 12px; line-height: 1.6; }
+  #selectNote:empty { display: none; }
+  /* ステージの一覧：ジムの見出しの下に「基本」「難しく」 */
+  .list .gym { text-align: left; font-size: 12px; color: var(--sub); margin: 8px 2px -2px; }
+  .list .gym b { color: var(--text); font-size: 14px; margin-right: 6px; }
+  .list .gym .lock { display: block; font-size: 11px; margin-top: 2px; }
+  .list .stageRow { justify-content: flex-start; gap: 10px; }
+  .list .stageRow .name { min-width: 3.4em; }
+  .list .grade { font-size: 11px; color: var(--sub); white-space: nowrap; }
+  .list .grade i { font-style: normal; color: var(--accent); letter-spacing: 1px; }
+  .list .grade u { text-decoration: none; color: #4a5068; letter-spacing: 1px; }
+  .list .rec { margin-left: auto; font-size: 12px; text-align: right; white-space: nowrap; }
   #btnStages { white-space: nowrap; }
   /* 幅の狭い画面（iPhone SE・アプリの中の表示など） */
   @media (max-width: 370px) {
@@ -92,6 +106,11 @@
     .stage { font-size: 17px; }
     .title { letter-spacing: .04em; }
     #btnStages { padding: 8px 10px; }
+    /* クリアした後の一覧（むずかしさ＋「手数 ★★★」）が1行に入るように、外側の余白を詰める */
+    .overlay { padding: 24px 10px; }
+    .card { padding: 22px 12px; }
+    .list button { padding: 12px 10px; }
+    .list .stageRow { gap: 8px; }
   }
 </style>
 </head>
@@ -142,6 +161,8 @@
 <div class="overlay" id="stageOverlay">
   <div class="card">
     <h2 id="selectTitle">えらぶ</h2><button id="btnBack">もどる</button>
+    <div id="topSlot" hidden><span class="nowrap">レベル・あいぼう・バトル</span><br><span class="nowrap">（あとで、ここに入ります）</span></div>
+    <p id="selectNote"></p>
     <div class="list" id="stageList"></div>
     <p style="margin:0">画面を上下左右になぞっても動けます（PCは矢印キー、Zで1手もどす、Rでやり直す）。</p>
     <div class="row" style="margin-top:14px"><button id="btnClose">とじる</button></div>
@@ -154,6 +175,14 @@
   const ORDER = ['N', 'E', 'S', 'W'];
   const DIRS = { N:[0,-1], E:[1,0], S:[0,1], W:[-1,0] };
   const mods = [];
+  // 地図・仕掛けの置き方の目印。定義のいちばん上の説明・試験用項目だけ外す。
+  // この規則を変えたら tools/old-sigs.cjs で旧版の控えも作り直す。
+  const NOT_PLAY = new Set(['name','hint','harder','traps','obstacles','limit']);
+  function sigOf(d) {
+    const s=JSON.stringify(d,function(k,v){ return this===d && (NOT_PLAY.has(k) || /Why$/.test(k)) ? undefined : v; }); let h=2166136261;
+    for(let i=0;i<s.length;i++) { h^=s.charCodeAt(i); h=Math.imul(h,16777619); }
+    return (h>>>0).toString(36);
+  }
   // 動いている間の入力の扱い（仕掛けの input で選ぶ。書かなければ今までどおり）
   //   queue  'keep' 動いている間の入力を1つ取っておき、着いた後に動く（既定）
   //          'drop' 動いている間の入力は捨てる
@@ -358,7 +387,7 @@
     } catch(e) { error(0,e.message); }
     return {ok:errors.length===0,errors,metrics};
   }
-  const api={mods,register,ORDER,DIRS,parseMap,solve,checkLevel,inputRule,isAutoMove,dropsInput};
+  const api={mods,register,ORDER,DIRS,parseMap,solve,checkLevel,inputRule,isAutoMove,dropsInput,sigOf};
   if(typeof module!=='undefined' && module.exports) module.exports=api;
   else root.Karakuri=api;
 })(typeof window!=='undefined'?window:globalThis);
@@ -502,36 +531,11 @@ const point=(x,y)=>x+','+y;
   {
     "id": "basic",
     "name": "基本",
-    "map": [
-      "#########",
-      "##..G#..#",
-      "###.....#",
-      "#.......#",
-      "#.##....#",
-      "#...S#..#",
-      "#########"
-    ],
-    "guards": [
-      {
-        "x": 2,
-        "y": 3,
-        "dir": "E"
-      }
-    ],
-    "hint": "見張りの前の色がついた床は通れないよ。横や後ろ、壁のかげを通ろう。",
-    "obstacles": [
-      "g0"
-    ]
-  },
-  {
-    "id": "hard",
-    "name": "難しく",
+    "hint": "色がついた床に入ると見つかるよ。色がついた床の先を回って進もう。",
     "map": [
       "#########",
       "#....G..#",
-      "#....#..#",
-      "#......##",
-      "##..#...#",
+      "#.......#",
       "#.......#",
       "#.......#",
       "#....S..#",
@@ -539,18 +543,43 @@ const point=(x,y)=>x+','+y;
     ],
     "guards": [
       {
-        "x": 1,
-        "y": 1,
-        "dir": "E"
-      },
-      {
-        "x": 4,
-        "y": 5,
+        "x": 2,
+        "y": 4,
         "dir": "E"
       }
     ],
-    "hint": "見張りの前の色がついた床は通れないよ。横や後ろ、壁のかげを通ろう。",
-    "harder": "2人の見張りが出口に近い道をふさいでいる。見張りの背中側を通り、出口の右側から回りこむ。",
+    "obstacles": [
+      "g0"
+    ]
+  },
+  {
+    "id": "hard",
+    "name": "難しく",
+    "hint": "色がついた床をよけて進もう。見張りの横や後ろは通れるよ。",
+    "harder": "見張りが2人いるよ。近くを通るときは、2人の目が届く床をよく見て、回る向きを選ぼう。",
+    "map": [
+      "#########",
+      "#.G.....#",
+      "#.......#",
+      "#.......#",
+      "#.......#",
+      "#.......#",
+      "#.......#",
+      "#..S....#",
+      "#########"
+    ],
+    "guards": [
+      {
+        "x": 3,
+        "y": 6,
+        "dir": "W"
+      },
+      {
+        "x": 5,
+        "y": 4,
+        "dir": "W"
+      }
+    ],
     "obstacles": [
       "g0",
       "g1"
@@ -1008,10 +1037,10 @@ const point=(x,y)=>x+','+y;
     "map": [
       "#########",
       "####G####",
-      "###..####",
-      "###.T.###",
-      "##.#.#.##",
-      "##ST...##",
+      "####.####",
+      "####T####",
+      "####.####",
+      "##ST.####",
       "#########"
     ],
     "hint": "木にぶつかると、その1本を切れるよ。切ったら、もう1歩で進もう。"
@@ -1021,16 +1050,16 @@ const point=(x,y)=>x+','+y;
     "name": "難しく",
     "map": [
       "#########",
-      "#####G###",
-      "###..T###",
-      "###.#.###",
-      "#.#.#.###",
-      "#..#.T###",
+      "###G#####",
+      "###.T.###",
+      "#####T###",
+      "#####.###",
+      "#####T###",
       "##ST..###",
       "#########"
     ],
     "hint": "木にぶつかると、その1本を切れるよ。切ったら、もう1歩で進もう。",
-    "harder": "3本の木の先にある分かれ道を見て、出口へ続く短い道を選ぶ。切る順で閉じ込める仕組みは足さない。"
+    "harder": "切る木が4本に増えたよ。切ったら1歩進んで、次の木を探そう。"
   }
 ],parse,
     initial:l=>({px:l.start.x,py:l.start.y,cut:0}),step,key:s=>[s.px,s.py,s.cut].join(','),
@@ -1042,7 +1071,10 @@ const point=(x,y)=>x+','+y;
       if(!Number.isInteger(s.cut)||s.cut<0||s.cut>=(1<<l.trees.length)) return '木の状態が不正です';
       return null;
     },
-    checks:{custom(l,T) {
+    checks:{
+      // 行き止まりの道（木の無い、どこへも通じない床）は壁にした。切れる木は1本道の仕掛けなので、遊べる形は最短手数の3倍に届かない
+      minStatesRatio:1.5,minStatesRatioWhy:'切れる木は、切ると道が1つ開くだけの1本道の仕掛けで、分かれ道を作ると使わない外れの木か、どこへも通じない床になる（決めたこと1・6の注）。どこへも通じない床は壁にしたので、遊べる形は、切った木の数ごとに「そこまでに立てる床」を足し合わせた数だけになる（木を1本切るたびに、立てる床が足し算で増える）。だから最短手数の3倍には届かず、1.5倍以上にする（基本12÷8手＝1.5、難しく30÷14手≒2.1）。',
+      custom(l,T) {
       l.trees.forEach(t=>T.assert(neighbors(t.x,t.y).filter(p=>floor(l,p.x,p.y)).length>=2,'木を切っても道がつながりません'));
       return [];
     }},
@@ -1338,8 +1370,8 @@ const point=(x,y)=>x+','+y;
   {
     "id": "hard",
     "name": "難しく",
-    "hint": "光る床に歩いて乗ると、別の部屋へ移るよ。壁の上と下の道を比べ、戻る床に乗り直さないよう進もう。",
-    "harder": "2つの中継部屋で、壁を上から回る4歩の道と下から回る6歩の道を比べる。到着した床へ戻ると、前の部屋へ戻ってしまう。",
+    "hint": "光る床に歩いて乗ると、別の部屋へ移るよ。どの床がどの部屋へつながるか、たどってから進もう。",
+    "harder": "光る床と部屋が増えたよ。部屋の中には壁も増えて、道が分かれているよ。",
     "map": [
       "###########",
       "#.......G.#",
@@ -1523,14 +1555,14 @@ const point=(x,y)=>x+','+y;
     "name": "基本",
     "map": [
       "#########",
-      "#.GggF..#",
-      "#..g....#",
-      "#.ggg...#",
+      "##GggF###",
+      "#..g#####",
+      "#.ggg####",
       "#gg.g..##",
-      "#.g.#S..#",
+      "#####S.##",
       "#########"
     ],
-    "hint": "1歩進むと、火も草へ1マス広がるよ。先に燃える近道をよけて、石の床を使おう。",
+    "hint": "1歩進むと、火も草へ1マス広がるよ。どの草がいつ燃えるか数えて、間に合う道を探そう。",
     "obstacles": [
       "f0"
     ]
@@ -1540,19 +1572,18 @@ const point=(x,y)=>x+','+y;
     "name": "難しく",
     "map": [
       "#########",
-      "#...#.FG#",
-      "##g...g.#",
-      "#gg#....#",
-      "##ggg...#",
-      "#gg.gg..#",
-      "###S.F.##",
+      "##ggg#..#",
+      "##g#ggg.#",
+      "#.gg.gg.#",
+      "#.#gg.###",
+      "#S.gG.###",
+      "##Fg#####",
       "#########"
     ],
-    "hint": "1歩進むと、火も草へ1マス広がるよ。先に燃える近道をよけて、石の床を使おう。",
-    "harder": "火が2つある。下の火が草に広がる前に、左の草を急いで通りぬける。上の火のとなりの草はすぐ燃えるので、右から回りこむ。",
+    "hint": "1歩進むと、火も草へ1マス広がるよ。火より先に出口へ着ける道を探そう。",
+    "harder": "近い道は火が先に来るよ。どの道なら間に合うか、1歩ずつ数えよう。",
     "obstacles": [
-      "f0",
-      "f1"
+      "f0"
     ]
   }
 ],tests,parse,
@@ -1695,37 +1726,46 @@ const point=(x,y)=>x+','+y;
   {
     "id": "basic",
     "name": "基本",
-    "hint": "矢印に乗ると、その向きへ運ばれるよ。「止」の床で止まったら、次の向きを選ぼう。",
+    "hint": "矢印に乗ると運ばれるよ。「止」の床で止まったら、次の矢印を探そう。乗る前に、どこへ運ばれるかたどってみよう。",
     "map": [
-      "#########",
-      "#...G...#",
-      "#.>o....#",
-      "#..#....#",
-      "#...#...#",
-      "#.<...#.#",
-      "#.S.....#",
-      "#########"
+      "##########",
+      "#v..<o..<#",
+      "#.######o#",
+      "#.#S####.#",
+      "#o.>..ov.#",
+      "#v#####>^#",
+      "#>..o>..G#",
+      "##########"
     ]
   },
   {
     "id": "hard",
     "name": "難しく",
-    "hint": "矢印に歩いて乗ると、その向きへ運ばれるよ。「止」の床から、次のまとまりへ進もう。",
-    "harder": "2枚の矢印で曲がって止まるまとまりを2つつなぎ、止まった場所から次の床へ入る向きを選ぶ。",
+    "hint": "矢印に乗ると運ばれるよ。止まったら、まわりの矢印がそれぞれどこへ運ぶか、先までたどってから乗ろう。",
+    "harder": "止まる床と矢印が増えて、曲がる矢印も多くなったよ。乗る前に、どこで止まるか先までたどろう。",
     "map": [
-      "#########",
-      "######G.#",
-      "#######.#",
-      "#....##o#",
-      "#....##.#",
-      "#....>.^#",
-      "##o...###",
-      "##.######",
-      "##^.<####",
-      "#.......#",
-      "#....S..#",
-      "#########"
-    ]
+      "##############",
+      "#vo..<o..<####",
+      "#.#####.#^####",
+      "#..>..o>vo..<#",
+      "#o#.####.###^#",
+      "#v#.####.###o#",
+      "#.#^o..<o###.#",
+      "#.##v##.>..v.#",
+      "#o#.<##.###.^#",
+      "#>v###>^o..<o#",
+      "##.#v<S#v###.#",
+      "##.#.###.###.#",
+      "##G#####>..o^#",
+      "##############"
+    ],
+    "traps": [
+      "a12",
+      "a15",
+      "a22",
+      "a23"
+    ],
+    "trapsWhy": "外れの矢印を置かないと、この仕掛けで罠でないまちがいは、必ず「前に通った矢印」になる。最短の道は同じ床に2度立たず、矢印の行き先は乗った所によらず1つに決まるので、最短の道で使う矢印を後でもう一度選ぶと、必ず前に止まった床へ戻される。だから罠が無いと、どの選ぶ所も「まだ乗っていない矢印を選ぶ」の1つの決まりで解けてしまう。入口と1つ目の止まる床には、乗ると前の止まる床へ戻される矢印を置けない（入口より前に止まる床は無く、1つ目の止まる床のとなりの前の矢印は、乗っても同じ止まる床へ運ぶだけ）。そこでこの2か所だけ、まだ乗っていない矢印をもう1組置き、曲がる2枚の矢印の組（入口は a23→a22、1つ目の止まる床は a12→a15）の先を1マスの出られない小部屋にした。進む道の矢印も曲がるので、どちらの組も曲がる所まで先をたどらないと見分けられない。罠の組の4枚は、その組に乗った時にしか通らない。"
   }
 ],tests,parse,
     initial:l=>({px:l.start.x,py:l.start.y}),step,key:s=>[s.px,s.py,!!s.invalid].join(','),
@@ -2365,6 +2405,8 @@ draw(R,l,s){const c=R.ctx,t=R.tile;for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++){
     key:s=>s.px+','+s.py+'|'+s.boxes.map(p=>p.id+':'+p.x+','+p.y).join(';'),
     isGoal:(l,s)=>s.px===l.goal.x&&s.py===l.goal.y,
     instances:l=>[...l.pairs.map((p,i)=>({id:'p'+i,label:'印と扉'})),...l.boxes.map(p=>({id:p.id,label:'箱'}))],
+    // 難しさの物差し（難しさ/measure.cjs）が手の前後で比べる形。扉の開け閉めは自分と箱の位置から決まり、形に残らないので足す（遊びには使わない）
+    measureView:(l,s)=>({...s,doors:l.pairs.map((p,i)=>open(l,s,i))}),
     step(l,s,d,c={}){if(!K.DIRS[d])return null;const [dx,dy]=K.DIRS[d],x=s.px+dx,y=s.py+dy;
       if(!floor(l,x,y))return null;
       const used=new Set(),cross=(a,b,x,y)=>{const i=l.edges.get(edge(a,b,x,y));if(i==null)return true;if(!open(l,s,i,c))return false;used.add('p'+i);return true;};
@@ -6513,6 +6555,8 @@ draw(R,l,s,anim){for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++){if(l.walls[y][x])R
     initial:l=>({px:l.start.x,py:l.start.y,drops:(1<<l.drops.length)-1}),
     key:s=>s.px+','+s.py+'|'+s.drops,isGoal:(l,s)=>s.px===l.goal.x&&s.py===l.goal.y,
     instances:()=>[{id:'web',label:'輪と接続の迷路'}],
+    // 難しさの物差し（難しさ/measure.cjs）が手の前後で比べる形。水滴の印は、通れる所も出口も変えないので比べない（遊びには使わない）
+    measureView:(l,s)=>({px:s.px,py:s.py}),
     step(l,s,d,c={}){if(!K.DIRS[d])return null;const [dx,dy]=K.DIRS[d],x=s.px+dx,y=s.py+dy,e=edge(s.px,s.py,x,y);
       if(!l.edges.has(e)||l.bridges.has(e)&&c.blocked?.has('web'))return null;
       let drops=s.drops;l.drops.forEach((p,i)=>{if(p.x===x&&p.y===y)drops&=~(1<<i);});
@@ -8803,6 +8847,8 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
   };K.register(mod);
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
 </script>
+<script>window.KARAKURI_STAGES={"w1-1/basic":{"grade":1,"par":6},"w1-1/hard":{"grade":3,"par":11},"w1-2/basic":{"grade":1,"par":6},"w1-2/hard":{"grade":4,"par":12},"w1-3/basic":{"grade":1,"par":8},"w1-3/hard":{"grade":2,"par":10},"w1-4/basic":{"grade":1,"par":8},"w1-4/hard":{"grade":2,"par":14},"w1-5/basic":{"grade":2,"par":8},"w1-5/hard":{"grade":4,"par":14},"w1-6/basic":{"grade":1,"par":7},"w1-6/hard":{"grade":2,"par":10},"w1-7/basic":{"grade":4,"par":9},"w1-7/hard":{"grade":5,"par":13},"w1-8/basic":{"grade":2,"par":6},"w1-8/hard":{"grade":5,"par":13},"w2-1/basic":{"grade":2,"par":6},"w2-1/hard":{"grade":3,"par":15},"w2-2/basic":{"grade":2,"par":8},"w2-2/hard":{"grade":5,"par":10},"w2-3/basic":{"grade":1,"par":8},"w2-3/hard":{"grade":1,"par":18},"w2-4/basic":{"grade":3,"par":8},"w2-4/hard":{"grade":4,"par":15},"w2-5/basic":{"grade":1,"par":6},"w2-5/hard":{"grade":3,"par":10},"w2-6/basic":{"grade":3,"par":9},"w2-6/hard":{"grade":5,"par":19},"w2-7/basic":{"grade":4,"par":12},"w2-7/hard":{"grade":5,"par":22},"w2-8/basic":{"grade":2,"par":6},"w2-8/hard":{"grade":4,"par":13},"w3-1/basic":{"grade":1,"par":6},"w3-1/hard":{"grade":1,"par":10},"w3-2/basic":{"grade":1,"par":6},"w3-2/hard":{"grade":1,"par":10},"w3-3/basic":{"grade":1,"par":10},"w3-3/hard":{"grade":1,"par":12},"w3-4/basic":{"grade":1,"par":6},"w3-4/hard":{"grade":3,"par":14},"w3-5/basic":{"grade":2,"par":6},"w3-5/hard":{"grade":3,"par":14},"w3-6/basic":{"grade":4,"par":10},"w3-6/hard":{"grade":5,"par":24},"w3-7/basic":{"grade":1,"par":9},"w3-7/hard":{"grade":3,"par":15},"w3-8/basic":{"grade":5,"par":7},"w3-8/hard":{"grade":5,"par":19},"w4-1/basic":{"grade":2,"par":10},"w4-1/hard":{"grade":3,"par":19},"w4-2/basic":{"grade":2,"par":19},"w4-2/hard":{"grade":2,"par":25},"w4-3/basic":{"grade":1,"par":8},"w4-3/hard":{"grade":4,"par":15},"w4-4/basic":{"grade":2,"par":15},"w4-4/hard":{"grade":2,"par":20},"w4-5/basic":{"grade":1,"par":8},"w4-5/hard":{"grade":3,"par":15},"w4-6/basic":{"grade":1,"par":6},"w4-6/hard":{"grade":2,"par":10},"w4-7/basic":{"grade":2,"par":6},"w4-7/hard":{"grade":3,"par":10},"w4-8/basic":{"grade":2,"par":11},"w4-8/hard":{"grade":4,"par":16},"w5-1/basic":{"grade":1,"par":8},"w5-1/hard":{"grade":2,"par":21},"w5-2/basic":{"grade":1,"par":9},"w5-2/hard":{"grade":2,"par":17},"w5-3/basic":{"grade":2,"par":9},"w5-3/hard":{"grade":4,"par":15},"w5-4/basic":{"grade":4,"par":7},"w5-4/hard":{"grade":4,"par":16},"w5-5/basic":{"grade":2,"par":9},"w5-5/hard":{"grade":2,"par":13},"w5-6/basic":{"grade":2,"par":7},"w5-6/hard":{"grade":3,"par":13},"w5-7/basic":{"grade":4,"par":10},"w5-7/hard":{"grade":5,"par":23},"w5-8/basic":{"grade":2,"par":23},"w5-8/hard":{"grade":4,"par":41},"w6-1/basic":{"grade":1,"par":13},"w6-1/hard":{"grade":2,"par":19},"w6-2/basic":{"grade":3,"par":8},"w6-2/hard":{"grade":4,"par":12},"w6-3/basic":{"grade":2,"par":8},"w6-3/hard":{"grade":2,"par":11},"w6-4/basic":{"grade":3,"par":9},"w6-4/hard":{"grade":4,"par":12},"w6-5/basic":{"grade":2,"par":7},"w6-5/hard":{"grade":2,"par":10},"w6-6/basic":{"grade":1,"par":11},"w6-6/hard":{"grade":2,"par":15},"w6-7/basic":{"grade":1,"par":6},"w6-7/hard":{"grade":4,"par":18},"w6-8/basic":{"grade":1,"par":6},"w6-8/hard":{"grade":3,"par":16},"w7-1/basic":{"grade":1,"par":8},"w7-1/hard":{"grade":1,"par":14},"w7-2/basic":{"grade":3,"par":14},"w7-2/hard":{"grade":4,"par":16},"w7-3/basic":{"grade":4,"par":23},"w7-3/hard":{"grade":4,"par":24},"w7-4/basic":{"grade":2,"par":10},"w7-4/hard":{"grade":4,"par":13},"w7-5/basic":{"grade":3,"par":6},"w7-5/hard":{"grade":5,"par":12},"w7-6/basic":{"grade":2,"par":11},"w7-6/hard":{"grade":2,"par":13},"w7-7/basic":{"grade":2,"par":14},"w7-7/hard":{"grade":3,"par":15},"w7-8/basic":{"grade":2,"par":12},"w7-8/hard":{"grade":5,"par":31},"w8-1/basic":{"grade":5,"par":18},"w8-1/hard":{"grade":5,"par":21},"w8-2/basic":{"grade":2,"par":14},"w8-2/hard":{"grade":3,"par":20},"w8-3/basic":{"grade":4,"par":14},"w8-3/hard":{"grade":5,"par":23},"w8-4/basic":{"grade":2,"par":6},"w8-4/hard":{"grade":4,"par":11},"w8-5/basic":{"grade":1,"par":7},"w8-5/hard":{"grade":2,"par":11},"w8-6/basic":{"grade":2,"par":10},"w8-6/hard":{"grade":3,"par":15},"w8-7/basic":{"grade":4,"par":11},"w8-7/hard":{"grade":5,"par":13},"w8-8/basic":{"grade":2,"par":11},"w8-8/hard":{"grade":3,"par":22},"w9-1/basic":{"grade":2,"par":8},"w9-1/hard":{"grade":3,"par":11},"w9-2/basic":{"grade":1,"par":9},"w9-2/hard":{"grade":2,"par":15},"w9-3/basic":{"grade":1,"par":12},"w9-3/hard":{"grade":1,"par":13},"w9-4/basic":{"grade":5,"par":8},"w9-4/hard":{"grade":5,"par":13},"w9-5/basic":{"grade":3,"par":13},"w9-5/hard":{"grade":3,"par":15},"w9-6/basic":{"grade":4,"par":6},"w9-6/hard":{"grade":5,"par":12},"w9-7/basic":{"grade":3,"par":6},"w9-7/hard":{"grade":5,"par":13},"w9-8/basic":{"grade":3,"par":6},"w9-8/hard":{"grade":5,"par":13}};
+window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/basic":"136o95a","w1-2/hard":"gh38e4","w1-3/basic":"1bf4bk5","w1-3/hard":"1t0eict","w1-4/basic":"th2l6j","w1-4/hard":"8jxr9i","w1-5/basic":"127n5o9","w1-5/hard":"55l3ri","w1-6/basic":"13uyn2w","w1-6/hard":"k9ebo6","w1-7/basic":"1kg7zm4","w1-7/hard":"1w7ixbp","w1-8/basic":"1yek69c","w1-8/hard":"14ycm0r","w2-1/basic":"cpmkjq","w2-1/hard":"1nzagyz","w2-2/basic":"15sydiq","w2-2/hard":"1nnuqra","w2-3/basic":"5tza2k","w2-3/hard":"nd8i07","w2-4/basic":"ma69cb","w2-4/hard":"1y8hfta","w2-5/basic":"7nepa3","w2-5/hard":"ri4j2n","w2-6/basic":"132ngjz","w2-6/hard":"attvju","w2-7/basic":"164bjbk","w2-7/hard":"15wy584","w2-8/basic":"nf221s","w2-8/hard":"8fkfz8","w3-1/basic":"1ynqnkc","w3-1/hard":"1wzj262","w3-2/basic":"pf9adb","w3-2/hard":"1lunxtc","w3-3/basic":"rpg65b","w3-3/hard":"looxhy","w3-4/basic":"1nx9cex","w3-4/hard":"19hctui","w3-5/basic":"1njinki","w3-5/hard":"1jktm13","w3-6/basic":"1f7ywqe","w3-6/hard":"2kee03","w3-7/basic":"112zb0o","w3-7/hard":"1deqlr8","w3-8/basic":"1q5p7va","w3-8/hard":"1l7jrsy","w4-1/basic":"13v3kma","w4-1/hard":"1wkx9y9","w4-2/basic":"1lq3f1m","w4-2/hard":"1msg7p2","w4-3/basic":"1gk33ba","w4-3/hard":"4939gv","w4-4/basic":"1dd2ih0","w4-4/hard":"13vo047","w4-5/basic":"1lywixh","w4-5/hard":"1lr5w4w","w4-6/basic":"1ttg4sv","w4-6/hard":"431mqn","w4-7/basic":"mxekk3","w4-7/hard":"nhqln7","w4-8/basic":"f46zyb","w4-8/hard":"j7i1h","w5-1/basic":"692tbx","w5-1/hard":"1u3xnzd","w5-2/basic":"17xpjr7","w5-2/hard":"zlqjjh","w5-3/basic":"xmxvt","w5-3/hard":"1j3n5d9","w5-4/basic":"5ralt7","w5-4/hard":"xkbww9","w5-5/basic":"1txprby","w5-5/hard":"1573erq","w5-6/basic":"54miaz","w5-6/hard":"ma3t6e","w5-7/basic":"6j8f7u","w5-7/hard":"o10tjb","w5-8/basic":"ihxt80","w5-8/hard":"bw2kmd","w6-1/basic":"1p89n3n","w6-1/hard":"443nyo","w6-2/basic":"ggszf2","w6-2/hard":"4z3myp","w6-3/basic":"siopj6","w6-3/hard":"n0irgp","w6-4/basic":"piwn04","w6-4/hard":"eq7v13","w6-5/basic":"19sxxhu","w6-5/hard":"1ezqb2h","w6-6/basic":"92qbu4","w6-6/hard":"18v8xau","w6-7/basic":"1bwrf7m","w6-7/hard":"gp37t3","w6-8/basic":"1o5clv5","w6-8/hard":"1wuqe8s","w7-1/basic":"160fcm6","w7-1/hard":"2vtfyr","w7-2/basic":"7vt1w3","w7-2/hard":"bywcy4","w7-3/basic":"gip5c1","w7-3/hard":"18aj7h","w7-4/basic":"aff64k","w7-4/hard":"j80pih","w7-5/basic":"1arxe5y","w7-5/hard":"eggd5l","w7-6/basic":"tzy57s","w7-6/hard":"dt8voa","w7-7/basic":"1w1qc0e","w7-7/hard":"1go41mj","w7-8/basic":"1fkfi","w7-8/hard":"170105q","w8-1/basic":"5gh8i5","w8-1/hard":"1cx5xp2","w8-2/basic":"q25g4w","w8-2/hard":"p841cm","w8-3/basic":"bpu5ky","w8-3/hard":"a0pgp7","w8-4/basic":"6vjc46","w8-4/hard":"1b9i51v","w8-5/basic":"1w9dh2o","w8-5/hard":"foxyb1","w8-6/basic":"1wpgitl","w8-6/hard":"1i2vd9b","w8-7/basic":"1pi2aod","w8-7/hard":"1hf9bxf","w8-8/basic":"175dxpw","w8-8/hard":"75glbm","w9-1/basic":"77x5ji","w9-1/hard":"1wryo77","w9-2/basic":"15v02mp","w9-2/hard":"1l2rrnn","w9-3/basic":"ushb1i","w9-3/hard":"1opu0en","w9-4/basic":"fysib3","w9-4/hard":"1prtyr0","w9-5/basic":"1q1fp9r","w9-5/hard":"1eoxvmx","w9-6/basic":"1ltqbe8","w9-6/hard":"vb0pgq","w9-7/basic":"18domem","w9-7/hard":"7veaai","w9-8/basic":"1qm1drz","w9-8/hard":"1t98zo6"};</script>
 <script>window.KARAKURI_WORLD_NOTES={"1":"赤・緑／ファイアレッド","2":"金・銀","3":"ルビー・サファイア","4":"ダイヤモンド・パール","5":"ブラック・ホワイト","6":"ブラック2・ホワイト2","7":"X・Y","8":"ソード・シールド","9":"スカーレット・バイオレット"};</script>
 <script>
 (function () {
@@ -8815,9 +8861,40 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
   const note = w => NOTES[w] ? '（'+NOTES[w]+'）' : '';
   const worldLabel = w => 'ワールド'+w+note(w);
   const span = (cls,text) => Object.assign(document.createElement('span'),{className:cls,textContent:text});
+  // ステージごとの段（むずかしさ1〜5）と最短手数。build.cjs が難しさの物差しで測って入れる（子ゴール4-2のレベルにも使う）
+  const STAGES = window.KARAKURI_STAGES || {};
+  // ?all を付けて開くと、全部のステージをひらく（試し用）
+  const ALL = new URLSearchParams(location.search).has('all');
+  const keyOf = (m,d) => m.id+'/'+d.id;
+  // ステージの形の目印。ステージを作り直すと変わり、前の形で遊んだ記録は消える（記録・ひらく順が今の形と合うように）。
+  // 遊びの形を決める物（地図・仕掛けの置き方）だけで作る。名前・説明（hint・harder・〜Why）と、
+  // 試験と物差しだけが使う項目（罠の宣言 traps・障害の宣言 obstacles・解く道具の上限 limit）を直しても記録は消えない。
+  // 外すのはステージの定義のいちばん上の項目だけ（仕掛けの中の同じ名前の項目は遊びに関わることがあるので残す）
+  const sigOf = K.sigOf;
+  const SIGS = LEVELS.map(e => sigOf(e.def));
   let save = {};
   try { const data=JSON.parse(localStorage.getItem(SAVE_KEY) || '{}'); if(data && typeof data==='object' && !Array.isArray(data)) save=data; } catch(e) {}
   if(!save.best || typeof save.best!=='object' || Array.isArray(save.best)) save.best={};
+  if(!save.sig || typeof save.sig!=='object' || Array.isArray(save.sig)) save.sig={};
+  LEVELS.forEach((e,i) => {
+    const k=keyOf(e.mod,e.def);
+    const b=save.best[k], okMoves=Number.isInteger(b) && b>=0;  // 手数は0以上の整数だけ（壊れた記録でひらかないように）
+    // v1.2の目印無しの記録は、控えの旧地図と今の地図が一致する時だけ残す。
+    if(okMoves && save.sig[k]===undefined && window.KARAKURI_OLD_SIGS?.[k]===SIGS[i]) save.sig[k]=SIGS[i];
+    if(b!==undefined && (!okMoves || save.sig[k]!==SIGS[i])) { delete save.best[k]; delete save.sig[k]; }
+  });
+  persist();
+  const done = (m,d) => save.best[keyOf(m,d)] != null;
+  // ひらく順（子ゴール3-3で本人が決めた）：ワールドごとに、ジム1の「基本」から。
+  // ジムの「基本」をクリアすると、そのジムの「難しく」と、次のジムの「基本」がひらく。「難しく」は後回しにしてよい
+  function isOpen(i) {
+    if (ALL) return true;
+    const {mod:m, def:d} = LEVELS[i];
+    if (d !== m.levels[0]) return done(m, m.levels[0]);
+    const gyms = K.mods.filter(x => x.world === m.world);
+    const prev = gyms[gyms.indexOf(m) - 1];
+    return !prev || done(prev, prev.levels[0]);
+  }
 
   const $ = id => document.getElementById(id);
   const canvas = $('board');
@@ -8825,7 +8902,7 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
   const wrap = $('boardWrap');
 
   let li = LEVELS.findIndex(e => e.mod.id===save.last?.id && e.def.id===save.last?.levelId);
-  if(li<0) li=0;
+  if(li<0 || !isOpen(li)) li=0;
   let mod, def, clearTimer, messageUntil=0;
   let level, state, history, moves, facing, anim, pending, bump, cleared;
   let sw = null;            // なぞり始めた所
@@ -8851,7 +8928,7 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
     ({mod,def}=LEVELS[i]);
     level = mod.parse(def);
     state = mod.initial(level);
-    if(PARS[i]===undefined) { const r=K.solve(mod,level); PARS[i]=r.found && !r.limited?r.moves:null; }
+    parOf(i);
     clearTimeout(clearTimer);
     $('clearOverlay').classList.remove('show');
     $('stageOverlay').classList.remove('show');
@@ -8871,6 +8948,15 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
     resize();
   }
   function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) {} }
+  // 最短手数（build で測った物。無い時だけ、ここで探す）
+  function parOf(i) {
+    if(PARS[i]===undefined) {
+      const {mod:m,def:d}=LEVELS[i], s=STAGES[keyOf(m,d)];
+      if(s) PARS[i]=s.par;
+      else { const r=K.solve(m,m.parse(d)); PARS[i]=r.found && !r.limited?r.moves:null; }
+    }
+    return PARS[i];
+  }
   function updateInfo() {
     $('moves').textContent = moves;
     const b = save.best[mod.id+'/'+def.id];
@@ -8950,7 +9036,7 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
       cleared = true;
       const par = PARS[li];
       const best = save.best[mod.id+'/'+def.id];
-      if (best == null || moves < best) save.best[mod.id+'/'+def.id] = moves;
+      if (best == null || moves < best) { save.best[mod.id+'/'+def.id] = moves; save.sig[mod.id+'/'+def.id] = SIGS[li]; }
       persist(); updateInfo();
       const n = stars(moves, par);
       $('clearStars').innerHTML = starHtml(n);
@@ -9125,45 +9211,61 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
   $('btnRetry').addEventListener('click', () => { $('clearOverlay').classList.remove('show'); load(li); });
   $('btnNext').addEventListener('click', () => {
     $('clearOverlay').classList.remove('show');
-    load(li === LEVELS.length - 1 ? 0 : li + 1);
+    const n = li === LEVELS.length - 1 ? 0 : li + 1;
+    if (isOpen(n)) load(n); else openStages(mod.world);
   });
-  let selectionWorld=null, selectionMod=null;
+  // ステージをえらぶ画面：ワールドの一覧 → そのワールドの全ステージ（ジムの順に「基本」「難しく」）
+  let selectionWorld=null;
   function menuButton(label, action, disabled=false) {
     const b=document.createElement('button'); b.textContent=label;b.disabled=disabled;
     b.addEventListener('click',action);$('stageList').appendChild(b);
+    return b;
+  }
+  // むずかしさ（段1〜5）を ■ の数で見せる
+  function gradeSpan(g) {
+    const s=span('grade','むずかしさ ');
+    if(g) s.append(Object.assign(document.createElement('i'),{textContent:'■'.repeat(g)}),Object.assign(document.createElement('u'),{textContent:'■'.repeat(5-g)}));
+    return s;
   }
   function renderMenu() {
     $('stageList').replaceChildren();
     $('btnBack').hidden=selectionWorld===null;
+    $('topSlot').hidden=selectionWorld!==null;
+    $('selectNote').textContent='';
     if(selectionWorld===null) {
       $('selectTitle').textContent='ワールドをえらぶ';
-      for(let w=1;w<=9;w++) menuButton(worldLabel(w),()=>{selectionWorld=w;renderMenu();});
-    } else if(!selectionMod) {
-      $('selectTitle').replaceChildren('ワールド'+selectionWorld+'・ジムをえらぶ');
-      if(NOTES[selectionWorld]) $('selectTitle').append(span('note',NOTES[selectionWorld]));
-      for(let stage=1;stage<=8;stage++) {
-        const m=K.mods.find(m=>m.world===selectionWorld && m.stage===stage);
-        menuButton('ジム'+stage+'　'+(m?m.title:'まだ'),()=>{selectionMod=m;renderMenu();},!m);
-      }
-    } else {
-      $('selectTitle').textContent=selectionMod.title;
-      for(const d of selectionMod.levels) {
-        const best=save.best[selectionMod.id+'/'+d.id];
-        const index=LEVELS.findIndex(e=>e.mod===selectionMod && e.def===d);
-        if(best!=null && PARS[index]===undefined) {
-          const r=K.solve(selectionMod,selectionMod.parse(d));
-          PARS[index]=r.found && !r.limited?r.moves:null;
-        }
-        menuButton(d.name+(best==null?'':'　記録 '+best+' 手 '+ '★'.repeat(stars(best,PARS[index]))),()=>load(index));
-      }
+      for(let w=1;w<=9;w++) menuButton(worldLabel(w),()=>{selectionWorld=w;renderMenu();},!K.mods.some(m=>m.world===w));
+      return;
     }
+    $('selectTitle').replaceChildren('ワールド'+selectionWorld);
+    if(NOTES[selectionWorld]) $('selectTitle').append(span('note',NOTES[selectionWorld]));
+    $('selectNote').textContent='ジムの「基本」をクリアすると、つぎのジムがひらきます。「難しく」は、あとからでも遊べます。'+(ALL?'（試し用：全部ひらいています）':'');
+    const gyms=K.mods.filter(m=>m.world===selectionWorld);
+    gyms.forEach((m,gi)=>{
+      const head=document.createElement('div'); head.className='gym';
+      head.append(Object.assign(document.createElement('b'),{textContent:'ジム'+m.stage}),m.title);
+      const first=LEVELS.findIndex(e=>e.mod===m && e.def===m.levels[0]);
+      if(!isOpen(first)) head.append(span('lock','🔒 ジム'+gyms[gi-1].stage+'の「'+gyms[gi-1].levels[0].name+'」をクリアするとひらく'));
+      $('stageList').appendChild(head);
+      for(const d of m.levels) {
+        const index=LEVELS.findIndex(e=>e.mod===m && e.def===d);
+        const open=isOpen(index), best=save.best[keyOf(m,d)];
+        const b=menuButton('',()=>load(index),!open);
+        b.className='stageRow';
+        b.setAttribute('aria-label','ジム'+m.stage+' '+d.name);
+        b.append(span('name',d.name),gradeSpan(STAGES[keyOf(m,d)]?.grade),
+          span('rec',!open?'🔒':best==null?'':best+'手 '+'★'.repeat(stars(best,parOf(index)))));
+      }
+    });
   }
-  function openStages() {
-    pending=null; selectionWorld=null;selectionMod=null;renderMenu();
+  // world を渡すと、そのワールドのステージの一覧から開く（渡さないとワールドの一覧）
+  function openStages(world=null) {
+    pending=null; selectionWorld=world; renderMenu();
     $('stageOverlay').classList.add('show');
   }
-  $('btnBack').addEventListener('click',()=>{if(selectionMod) selectionMod=null;else selectionWorld=null;renderMenu();});
-  $('btnStages').addEventListener('click', openStages);
+  $('btnBack').addEventListener('click',()=>{selectionWorld=null;renderMenu();});
+  // 遊んでいる時の「えらぶ」は、今のワールドのステージの一覧から開く
+  $('btnStages').addEventListener('click', () => openStages(mod.world));
   $('btnClose').addEventListener('click', () => $('stageOverlay').classList.remove('show'));
 
   // 試験用（画面の確かめに使う）
@@ -9171,7 +9273,8 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
     const i=LEVELS.findIndex(e=>e.mod.id===id && e.def.id===levelId);
     if(i<0) throw Error('ステージがありません: '+id+'/'+levelId);
     load(i);
-  }, get busy() { return !!anim; }, get current() { return {id:mod.id,levelId:def.id}; }, get state() { return state; }, get moves() { return moves; }, get cleared() { return cleared; }, PARS, LEVELS };
+  }, get busy() { return !!anim; }, get current() { return {id:mod.id,levelId:def.id}; }, get state() { return state; }, get moves() { return moves; }, get cleared() { return cleared; }, PARS, LEVELS, STAGES, sigOf,
+  isOpen(id,levelId) { return isOpen(LEVELS.findIndex(e=>e.mod.id===id && e.def.id===levelId)); } };
 
   load(li);
   openStages(); // 開いた時は、ワールドの一覧から始める（とじると、前に遊んだステージ）
