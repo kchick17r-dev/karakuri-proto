@@ -6033,7 +6033,7 @@ function steps(R,p,dir){const c=R.ctx,T=R.tile;c.save();c.translate((p.x+.5)*T,(
    for(let i=0;i<l.cars.length;i++){const g=l.cars[i],j=g.stations.findIndex(p=>p.x===s.px&&p.y===s.py);if(j<0||d!=='N')continue;if(ctx.blocked?.has('g'+i))return null;const to=g.stations[g.routes[s.bits[i]][j]],from=g.stations[j];
     // 線路の曲がり点を通る。停車位置は表にある駅だけ。
     const path=i===0?[{x:from.x,y:from.y-1},{x:to.x,y:to.y-1},to]:[{x:from.x,y:3},{x:to.x,y:3},{x:to.x,y:to.y-1},to];
-    return {state:{...s,px:to.x,py:to.y,bits:s.bits.slice()},used:['g'+i],path,msg:'車両'+(i+1)+'で移動！'};}
+    return {state:{...s,px:to.x,py:to.y,bits:s.bits.slice()},used:['g'+i],path,msg:'車両で移動！'};}
    const [dx,dy]=K.DIRS[d],x=s.px+dx,y=s.py+dy;if(!l.floors[y]?.[x]||l.rail.has(x+','+y))return null;const bits=s.bits.slice(),used=[];
    for(let i=0;i<l.cars.length;i++)if(l.cars[i].button.x===x&&l.cars[i].button.y===y){if(ctx.blocked?.has('s'+i)||ctx.blocked?.has('g'+i))return null;bits[i]^=1;used.push('g'+i);}
    return {state:{px:x,py:y,bits},used};},
@@ -6101,6 +6101,8 @@ function steps(R,p,dir){const c=R.ctx,T=R.tile;c.save();c.translate((p.x+.5)*T,(
    });
    R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);
    for(const [k,zs] of cells){const [x,y]=k.split(',').map(Number);R.tag(x,y,zs.slice().sort().join('/'));}
+   // 出口のマスには別の高さの床もあるので、出口の高さを金色の札で添える
+   R.tag(l.goal.x,l.goal.y+.64,'出口'+l.goal.z,'#8a6a1c');
    R.player(R.px,R.py,R.facing,R.now);
    // 停止する高さは台の下の札で残す。自分が乗っていても隠れないよう、自分より後に描く
    l.lifts.forEach(g=>R.tag(g.x,g.y+.64,g.stops.join('/'),'#594b33'));
@@ -6161,19 +6163,23 @@ function steps(R,p,dir){const c=R.ctx,T=R.tile;c.save();c.translate((p.x+.5)*T,(
   step(l,s,d,ctx={}){if(!K.DIRS[d])return null;const [dx,dy]=K.DIRS[d],x=s.px+dx,y=s.py+dy;if(!l.floors[y]?.[x])return null;
    const i=l.guns.findIndex(g=>g.x===x&&g.y===y);if(i<0)return {state:{px:x,py:y},used:[]};
    const g=l.guns[i],p=g.targets[d];if(!p||ctx.blocked?.has('g'+i)||ctx.blocked?.has('entry'+i+d))return null;
-   return {state:{px:p.x,py:p.y},used:['g'+i],path:[{x,y},p],msg:'大砲'+(i+1)+'で着地！'};},
+   return {state:{px:p.x,py:p.y},used:['g'+i],path:[{x,y},p],msg:'大砲で着地！'};},
   invariant(l,s){return !l.floors[s.py]?.[s.px]||l.guns.some(g=>g.x===s.px&&g.y===s.py)?'大砲の中か地図外にいる':null;},
   draw(R,l,s,anim){const c=R.ctx,t=R.tile,colors=['#5cc4ff','#ff7ad8','#5cf0a0'],shapes=['○','△','□'];
    for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++){if(l.walls[y][x])R.wall(x,y);else if(l.floors[y][x])R.floor(x,y);}
    R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);
+   const lands=new Map();
    l.guns.forEach((g,i)=>{const fired=anim?.result.used.includes('g'+i),entry=fired?K.ORDER.find(d=>{const [dx,dy]=K.DIRS[d];return anim.from.px===g.x-dx&&anim.from.py===g.y-dy;}):null;
     R.cannon(g.x,g.y,entry||Object.keys(g.targets)[0],i);
     Object.entries(g.targets).forEach(([d,p],j)=>{const [dx,dy]=K.DIRS[d],x=g.x-dx,y=g.y-dy;
       R.arrowFloor(x,y,d,R.now);R.shape(x-.3,y+.3,shapes[j],colors[i],.28);
-      // 着地点は同じ色と形の円い受け皿。ほかの着地点との対応を増減しない。
-      c.fillStyle='#343a4c';c.beginPath();c.arc((p.x+.5)*t,(p.y+.5)*t,.38*t,0,Math.PI*2);c.fill();c.strokeStyle=colors[i];c.lineWidth=t*.045;c.stroke();
-      R.shape(p.x,p.y,shapes[j],colors[i],.48);
+      const k=p.x+','+p.y;if(!lands.has(k))lands.set(k,[]);lands.get(k).push({p,i,j});
     });});
+   // 着地点は同じ色と形の円い受け皿。出口のマスや、2つの大砲の着地が重なるマスでは、小さくして隅に並べる（隠し合わないように）
+   const spots=[[-.24,-.24],[.24,-.24],[-.24,.24],[.24,.24]];
+   lands.forEach(list=>list.forEach((m,n)=>{const {p,i,j}=m,small=list.length>1||(p.x===l.goal.x&&p.y===l.goal.y),[ox,oy]=small?spots[n%4]:[0,0],r=small?.2:.38;
+     c.fillStyle='#343a4c';c.beginPath();c.arc((p.x+.5+ox)*t,(p.y+.5+oy)*t,r*t,0,Math.PI*2);c.fill();c.strokeStyle=colors[i];c.lineWidth=t*.045;c.stroke();
+     R.shape(p.x+ox,p.y+oy,shapes[j],colors[i],small?.26:.48);}));
    R.player(R.px,R.py,R.facing,R.now);}
  });
  K.register(mod);
@@ -6471,7 +6477,7 @@ function steps(R,p,dir){const c=R.ctx,T=R.tile;c.save();c.translate((p.x+.5)*T,(
    l.groups.forEach((g,i)=>{R.floor(g.x,g.y);c.fillStyle='#343b4d';c.beginPath();c.arc((g.x+.5)*t,(g.y+.5)*t,.36*t,0,Math.PI*2);c.fill();
     R.shape(g.x,g.y,['○','△'][i],colors[i],.4);
     // 4つの停止形の位置は、小さな4灯で残す（左上から順に）。
-    for(let k=0;k<4;k++){c.fillStyle=k===code(s.arms[i])?'#ffe1a0':'#626779';c.beginPath();c.arc((g.x+.29+(k%2)*.42)*t,(g.y+.22+Math.floor(k/2)*.56)*t,.045*t,0,Math.PI*2);c.fill();}});
+    for(let k=0;k<4;k++){c.fillStyle=k===code(s.arms[i])?'#ffe1a0':'#626779';c.beginPath();c.arc((g.x+.29+(k%2)*.42)*t,(g.y+.22+Math.floor(k/2)*.56)*t,.085*t,0,Math.PI*2);c.fill();}});
    l.drops.forEach(d=>{R.arrowFloor(d.from.x,d.from.y,d.dir,R.now);R.tag(d.from.x,d.from.y,d.from.z);});
    // 頭の橋と固定床が上下に重なる時も、両方の高さを残す。
    const cells=new Map();for(const p of all){const k=p.x+','+p.y;if(!cells.has(k))cells.set(k,[]);cells.get(k).push(p);}
@@ -6652,10 +6658,13 @@ function steps(R,p,dir){const c=R.ctx,T=R.tile;c.save();c.translate((p.x+.5)*T,(
     draw(R,l,s,anim){for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++){if(l.walls[y][x])R.wall(x,y);else if(floor(l,x,y))R.floor(x,y);}
       const routes=l.portals.flatMap(p=>p.routes),labels=[...new Set(routes.map(r=>r.label))],mark=r=>labels.indexOf(r.label);
       const marks=new Map(routes.map(r=>[r.to.x+','+r.to.y,r]));
+      // 入口の絵は先に描く（入る向きの矢印が入口の下に隠れないように）
+      R.entrance(l.start.x,l.start.y);
+      const arrows=new Set(l.portals.flatMap(p=>p.routes.map(r=>(p.x-K.DIRS[r.dir][0])+','+(p.y-K.DIRS[r.dir][1]))));
       l.portals.forEach((p,i)=>{R.warp(p.x,p.y,i,R.now,anim?.result.used?.includes('g'+i)?Math.sin(anim.t*Math.PI):0);
         p.routes.forEach(r=>{const [dx,dy]=K.DIRS[r.dir],x=p.x-dx,y=p.y-dy;R.arrowFloor(x,y,r.dir,R.now);R.routeBadge(x-.24,y-.22,mark(r),.3);});});
-      R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);
-      marks.forEach(r=>{const exit=r.to.x===l.goal.x&&r.to.y===l.goal.y;R.routeBadge(r.to.x+(exit?-.23:0),r.to.y+(exit?-.23:0),mark(r),exit?.3:.48);});
+      R.goal(l.goal.x,l.goal.y,R.now);
+      marks.forEach(r=>{const exit=(r.to.x===l.goal.x&&r.to.y===l.goal.y)||arrows.has(r.to.x+','+r.to.y);R.routeBadge(r.to.x+(exit?-.23:0),r.to.y+(exit?-.23:0),mark(r),exit?.3:.48);});
       R.player(R.px,R.py,R.facing,R.now);}
   };
   K.register(mod);
@@ -7006,7 +7015,7 @@ step(l,s,d,ctx={}){if(!K.DIRS[d])return null;const lit=s.lit||0,[dx,dy]=K.DIRS[d
  }}
  // 台に乗る・降りる・台の上を歩くだけの手は、台が動かないので「使った」に数えない（台が動いた手と★を光らせた手だけ）。
  if(!fixed(l,x,y)&&j<0)return null;const used=[];let next=lit,msg;const k=l.starAt?.[x+','+y];
- if(k!==undefined&&!(lit>>k&1)&&!ctx.blocked?.has('s'+k)){next=lit|1<<k;used.push('s'+k);msg='★'+l.stars[k].mark+'の矢印が光った';}
+ if(k!==undefined&&!(lit>>k&1)&&!ctx.blocked?.has('s'+k)){next=lit|1<<k;used.push('s'+k);msg='矢印が光った';}
  return {state:{...s,px:x,py:y,lit:next},used,msg};},
 invariant(l,s){if(!fixed(l,s.px,s.py)&&owner(l,s,s.px,s.py)<0)return '台も床もない所にいる';if((s.lit||0)>>(l.stars||[]).length)return '無い★が光っている';const seen=new Set();for(let i=0;i<l.platforms.length;i++){const p=l.platforms[i].stops[s.stops[i]];if(!p)return '停止位置がない';for(const q of cross(p)){const k=q.x+','+q.y;if(seen.has(k)||fixed(l,q.x,q.y)||!l.floors[q.y]?.[q.x])return '台が重なる';seen.add(k);}}return null;},
 checks:{custom(l,T){const onlyFloor={...mod,step(a,s,d,c){const r=mod.step(a,s,d,c);return r&&owner(a,r.state,r.state.px,r.state.py)>=0?null:r;}};T.assert(!K.solve(onlyFloor,l).found,'台に乗らずに解ける');
@@ -7179,9 +7188,14 @@ draw(R,l,s,anim){const c=R.ctx,t=R.tile;for(let y=0;y<l.h;y++)for(let x=0;x<l.w;
         while(!node(a,b)&&len<50){const next=K.ORDER.map(d=>{const [u,v]=K.DIRS[d];return {x:a+u,y:b+v};}).find(p=>(p.x!==px||p.y!==py)&&l.edges.has(edge(a,b,p.x,p.y)));if(!next)break;px=a;py=b;a=next.x;b=next.y;len++;}
         const last=degree(a,b)>=3||l.bridges.has(edge(px,py,a,b));T.assert(len-Number(last)<=3,'分岐の間の普通歩行が長い');}
     }},
-    draw(R,l,s){const t=R.tile,c=R.ctx;for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++)if(walk(l,x,y)){R.floor(x,y);c.fillStyle='#243340';c.fillRect(x*t,y*t,t,t);}
-      c.strokeStyle='#bce6dc';c.lineWidth=t*.13;for(const e of l.edges){const [a,b]=e.split('|').map(p=>p.split(',').map(Number));c.beginPath();c.moveTo((a[0]+.5)*t,(a[1]+.5)*t);c.lineTo((b[0]+.5)*t,(b[1]+.5)*t);c.stroke();}
-      l.drops.forEach((p,i)=>{if(s.drops&(1<<i)){c.fillStyle='#65ccee';c.beginPath();c.arc((p.x+.5)*t,(p.y+.5)*t,t*.18,0,Math.PI*2);c.fill();}});
+    draw(R,l,s){const c=R.ctx,t=R.tile;
+      for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++)if(walk(l,x,y)){
+        const dirs=K.ORDER.filter(d=>{const [dx,dy]=K.DIRS[d];return l.edges.has(edge(x,y,x+dx,y+dy));}).join('');R.webThread(x,y,dirs);
+      }
+      l.drops.forEach((p,i)=>{if(!(s.drops&(1<<i)))return;
+        c.save();c.translate((p.x+.5)*t,(p.y+.5)*t);c.fillStyle='#59bcdc';c.strokeStyle='#275b79';c.lineWidth=t*.035;
+        c.beginPath();c.moveTo(0,-t*.25);c.bezierCurveTo(t*.06,-t*.1,t*.2,t*.03,t*.16,t*.14);c.bezierCurveTo(t*.12,t*.3,-t*.16,t*.3,-t*.17,t*.12);c.quadraticCurveTo(-t*.18,t*.02,0,-t*.25);c.fill();c.stroke();
+        c.fillStyle='#dbf6f2';c.beginPath();c.ellipse(-t*.06,t*.09,t*.035,t*.07,.3,0,Math.PI*2);c.fill();c.restore();});
       R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);R.player(R.px,R.py,R.facing,R.now);}
   };
   K.register(mod);
@@ -7227,7 +7241,7 @@ draw(R,l,s,anim){const c=R.ctx,t=R.tile;for(let y=0;y<l.h;y++)for(let x=0;x<l.w;
     rows[13][1]='S';rows[5][7]='G';
     return {id:'basic',name:'基本',map:rows.map(r=>r.join('')),grounds,climbs,
       slopes:[{from:{x:7,y:12,z:1},to:{x:2,y:7,z:0},dir:'N'}],
-      hint:'青い入口から、取っ手をたどって登ろう。坂の矢印へ入ると、書いてある段へすべります。'};
+      hint:'青い入口から、取っ手をたどって登ろう。坂の矢印へ入ると、札の数字の段へすべります。'};
   }
   // 難しく：数字は足場の段（0=1段・1=2段・2=3段）、H は壁の取っ手、- は何もない所。
   // 下の壁は登り口が2つあり、左は行き止まりの足場へ、右は坂のある足場へ出る。
@@ -7273,10 +7287,20 @@ draw(R,l,s,anim){const c=R.ctx,t=R.tile;for(let y=0;y<l.h;y++)for(let x=0;x<l.w;
       if(!ground(l,s.z,x,y))return null;return {state:{...s,px:x,py:y},used:[]};},
     invariant(l,s){if(s.climb>=0)return l.climbs[s.climb]&&handle(l.climbs[s.climb],s.px,s.py)?null:'取っ手のない所にいる';return ground(l,s.z,s.px,s.py)?null:'自分の段の足場がない';},
     checks:{custom(l,T){const sol=K.solve(mod,l,{full:true});T.assert(!sol.limited&&sol.deadEnds===0,'どの壁からも戻るか出口へ進める');T.assert(l.start.y>l.goal.y,'入口は下、出口は上');}},
-    draw(R,l,s){const c=R.ctx,t=R.tile;for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++)if(l.floors[y][x]){R.floor(x,y);c.fillStyle=l.grounds[y][x]<0?'#685d51':['#4a7259','#627999','#987e53'][l.grounds[y][x]];c.fillRect(x*t+2,y*t+2,t-4,t-4);}
-      l.climbs.forEach(w=>{for(const p of w.cells){c.fillStyle='#dfca96';c.fillRect((p.x+.18)*t,(p.y+.35)*t,.64*t,.16*t);}for(const p of w.ports){c.fillStyle='#409dc1';c.fillRect((p.foot.x+.12)*t,(p.foot.y+.12)*t,.76*t,.76*t);R.text(p.foot.x,p.foot.y,(p.foot.z+1)+'段');}});
-      for(const v of l.slopes){c.fillStyle='#d29f5a';c.fillRect(v.from.x*t,v.from.y*t,t,t);R.text(v.from.x,v.from.y,({N:'↑',E:'→',S:'↓',W:'←'})[v.dir]+(v.to.z+1)+'段');c.strokeStyle='#d29f5a';c.lineWidth=3;c.strokeRect(v.to.x*t+3,v.to.y*t+3,t-6,t-6);}
-      R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);R.player(R.px,R.py,R.facing,R.now);}
+    draw(R,l,s){const c=R.ctx,t=R.tile;
+      for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++)if(l.floors[y][x]&&l.grounds[y][x]>=0){R.floor(x,y);const z=l.grounds[y][x];
+        c.fillStyle='rgba(35,31,33,'+(.23*(2-z))+')';c.fillRect(x*t,y*t,t,t);}
+      for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++)if(l.floors[y][x]&&l.grounds[y][x]>=0)for(const d of K.ORDER){const [dx,dy]=K.DIRS[d],z=l.grounds[y][x],low=l.grounds[y+dy]?.[x+dx];if(low>=0&&low<z)R.cliff(x,y,d,z-low);}
+      for(const w of l.climbs){for(const p of w.cells)R.climbWall(p.x,p.y);
+        for(const p of w.ports){const [dx,dy]=K.DIRS[p.dir];c.strokeStyle='#53c5ef';c.lineWidth=t*.075;c.lineCap='round';
+          const x=(p.foot.x+.5+dx*.38)*t,y=(p.foot.y+.5+dy*.38)*t;c.beginPath();c.moveTo(x-dy*t*.22,y+dx*t*.22);c.lineTo(x+dy*t*.22,y-dx*t*.22);c.stroke();}}
+      for(const v of l.slopes){R.platform(v.from.x,v.from.y,1,1);R.slope(v.from.x,v.from.y,v.dir);
+        c.strokeStyle='#deb268';c.lineWidth=t*.06;c.strokeRect((v.to.x+.09)*t,(v.to.y+.09)*t,t*.82,t*.82);}
+      R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);R.player(R.px,R.py,R.facing,R.now);
+      // 自分と重ならない横に、今いる段を残す。
+      for(const w of l.climbs)for(const p of w.ports)R.tag(p.foot.x,p.foot.y,p.foot.z+1);
+      for(const v of l.slopes)R.tag(v.from.x,v.from.y,({N:'↑',E:'→',S:'↓',W:'←'}[v.dir])+(v.to.z+1));
+      if(s.climb<0)R.tag(R.px-.65,R.py+.62,s.z+1,'#7c5f22');}
   };K.register(mod);
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
 
@@ -7319,7 +7343,7 @@ draw(R,l,s,anim){const c=R.ctx,t=R.tile;for(let y=0;y<l.h;y++)for(let x=0;x<l.w;
     const actors=Array.from({length:4},(_,i)=>({offset:hard?0:i%4,path:hard&&i%2===0?[{x:2,y:top(i)},{x:3,y:top(i)},{x:4,y:top(i)},{x:4,y:top(i)+1},{x:3,y:top(i)+1},{x:2,y:top(i)+1}]:[{x:3,y:top(i)+1},{x:4,y:top(i)+1},{x:4,y:top(i)+2},{x:3,y:top(i)+2}]}));
     rows[19][5]='S';rows[1][6]='G';
     return {id:hard?'hard':'basic',name:hard?'難しく':'基本',map:rows.map(r=>r.join('')),rails,actors,
-      hint:'動く相手か、その前の色つきの床へ進もう。出会うと同じ数字の手すりが開き、矢印の向きへすべれます。',
+      hint:'動く相手か、その前の矢印の床へ進もう。出会うと同じ飾りの手すりが開き、矢印の向きへすべれます。',
       ...(hard?{harder:'長さの違う2種類の巡回を組み合わせました。手すりから着く時の相手の向きを見て、次の相手へ近づきます。'}:{})};
   }
   const mod={id:'w7-3',world:7,stage:3,input:{queue:'drop',repeat:false},title:'手すりですべって渡る',kind:'マス目に直す',memo:'W7-3 手すりですべって渡る',view:{mode:'follow'},levels:[level(false),level(true)],tests,
@@ -7337,16 +7361,16 @@ draw(R,l,s,anim){const c=R.ctx,t=R.tile;for(let y=0;y<l.h;y++)for(let x=0;x<l.w;
       const pos=hit?{x:s.px,y:s.py}:dest;let next={px:pos.x,py:pos.y,done:s.done|hit,t:(s.t+1)%(l.period||2)};
       for(let i=0;i<l.actors.length;i++)if(!(next.done&(1<<i))&&!c.blocked?.has('a'+i)&&meets(l,next,i,pos))hit|=1<<i;
       next.done=s.done|hit;if(next.done===15)next.t=0;for(let i=0;i<l.actors.length;i++)if(hit&(1<<i))used.push('a'+i);
-      return {state:next,used,path:hit?[pos]:path,msg:hit?'出会った！同じ数字の手すりが開いた':''};},
+      return {state:next,used,path:hit?[pos]:path,msg:hit?'出会った！同じ飾りの手すりが開いた':''};},
     invariant(l,s){if(!floor(l,s.px,s.py)||s.done<0||s.done>15||s.t<0||s.t>=l.period)return '位置か巡回の状態が不正';const seen=new Set();for(let i=0;i<l.actors.length;i++)if(!(s.done&(1<<i))){const a=actor(l,s,i),k=a.x+','+a.y;if(seen.has(k)||same(a,{x:s.px,y:s.py}))return '相手どうし、または自分と相手が重なる';seen.add(k);}return null;},
     checks:{custom(l,T){T.assert(l.start.y>l.goal.y,'入口は下、出口は上');}},
-    draw(R,l,s){const c=R.ctx,t=R.tile;for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++)if(floor(l,x,y))R.floor(x,y);
-      l.rails.forEach((r,i)=>{const open=!!(s.done&(1<<r.owner));for(const [p,d] of [[r.a,r.ad],[r.b,r.bd]]){c.fillStyle=open?'#478f8b':'#695c78';c.fillRect((p.x+.08)*t,(p.y+.08)*t,.84*t,.84*t);
-        c.strokeStyle=open?'#d7e6e5':'#a296b0';c.lineWidth=t*.04;
-        for(const x of [.19,.81]){c.beginPath();c.moveTo((p.x+x)*t,(p.y+.16)*t);c.lineTo((p.x+x)*t,(p.y+.84)*t);c.stroke();}
-        if(!open){c.beginPath();c.moveTo((p.x+.19)*t,(p.y+.24)*t);c.lineTo((p.x+.81)*t,(p.y+.24)*t);c.stroke();}
-        R.text(p.x,p.y,(i+1)+(open?(d==='N'?'↑':'↓'):'閉'));}});
-      for(let i=0;i<l.actors.length;i++)if(!(s.done&(1<<i))){const a=actor(l,s,i),x=a.x+a.dx,y=a.y+a.dy;if(floor(l,x,y)){c.fillStyle='#dcad6a88';c.fillRect(x*t+3,y*t+3,t-6,t-6);}c.fillStyle='#b97843';c.beginPath();c.arc((a.x+.5)*t,(a.y+.5)*t,.3*t,0,Math.PI*2);c.fill();R.text(a.x,a.y,String(i+1));}
+    draw(R,l,s,anim){const c=R.ctx,t=R.tile;
+      for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++)if(floor(l,x,y))R.floor(x,y);
+      l.rails.forEach(r=>{const open=!!(s.done&(1<<r.owner));for(const [p,d] of [[r.a,r.ad],[r.b,r.bd]])R.handrail(p.x,p.y,d,open,r.owner);});
+      for(let i=0;i<l.actors.length;i++)if(!(s.done&(1<<i))){const a=actor(l,s,i),x=a.x+a.dx,y=a.y+a.dy,dir=a.dx>0?'E':a.dx<0?'W':a.dy>0?'S':'N';
+        if(floor(l,x,y)){c.save();c.globalAlpha=.45;R.arrowFloor(x,y,dir,R.now);c.restore();R.routeBadge(x-.24,y-.24,i,.24);}
+        // 相手の顔の向きも、前の1マスと同じ向き。
+        R.partner(a.x,a.y,dir,R.now);R.routeBadge(a.x-.28,a.y-.2,i,.25);}
       R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);R.player(R.px,R.py,R.facing,R.now);}
   };K.register(mod);
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
@@ -7389,7 +7413,7 @@ draw(R,l,s,anim){const c=R.ctx,t=R.tile;for(let y=0;y<l.h;y++)for(let x=0;x<l.w;
     const ropes=order.slice(0,-1).map((v,i)=>({a:{x:6,y:room(v).y,z:v},b:{x:4,y:room(order[i+1]).y+1,z:order[i+1]},ad:'E',bd:'S',type:i%2?'swing':'climb'}));
     const s={x:4,y:room(0).y+1},g={x:5,y:room(n-1).y};rows[s.y][s.x]='S';rows[g.y][g.x]='G';
     return {id:'basic',name:'基本',map:rows.map(r=>r.join('')),zones,ropes,
-      hint:'矢印の床から、その向きへ押すとロープで移るよ。矢印の数字は行き先の段です。'};
+      hint:'ロープの乗り口から、矢じりの向きへ押すと移るよ。矢印付きの札の数字は行き先の段です。'};
   }
   // 難しく：高さの違う足場が入り組む。足場は 1段→3段→2段→4段→2段→3段 の順につながる（上がって下がってまた上がる）。
   // 2段と3段は、同じ高さの足場が2つずつに分かれていて、歩いては渡れない。着いた足場から出ているロープをたどる。
@@ -7404,7 +7428,7 @@ draw(R,l,s,anim){const c=R.ctx,t=R.tile;for(let y=0;y<l.h;y++)for(let x=0;x<l.w;
     ropes:[{a:{x:6,y:10,z:0},b:{x:6,y:6,z:2},ad:'N',bd:'S',type:'climb'},{a:{x:7,y:5,z:2},b:{x:4,y:5,z:1},ad:'W',bd:'E',type:'swing'},
       {a:{x:3,y:5,z:1},b:{x:2,y:9,z:3},ad:'S',bd:'N',type:'climb'},{a:{x:3,y:9,z:3},b:{x:4,y:7,z:1},ad:'N',bd:'S',type:'climb'},
       {a:{x:3,y:7,z:1},b:{x:2,y:3,z:2},ad:'N',bd:'S',type:'climb'}],
-    hint:'同じ色の足場でも、すき間があると歩いて渡れないよ。今いる足場から出ているロープを探そう。',
+    hint:'同じ明るさの足場でも、すき間があると歩いて渡れないよ。今いる足場から出ているロープを探そう。',
     harder:'ロープ5本で、上がって下がってまた上がります。同じ高さの足場が2つに分かれていて、別の足場を回ってから向こう側へ着きます。'};
   const mod={id:'w7-4',world:7,stage:4,input:{queue:'drop',repeat:false},title:'ロープで飛び移る',kind:'本家どおり',memo:'W7-4 ロープで飛び移る',view:{mode:'follow'},levels:[basic(),hard],tests,
     parse(d){const l={...K.parseMap(d.map),zones:d.zones,ropes:d.ropes};if(l.marks.S?.length!==1||l.marks.G?.length!==1)throw Error('入口と出口は1つずつ');
@@ -7423,15 +7447,14 @@ draw(R,l,s,anim){const c=R.ctx,t=R.tile;for(let y=0;y<l.h;y++)for(let x=0;x<l.w;
     invariant(l,s){if(!floor(l,s.z,s.px,s.py))return '自分の段の床がない';return null;},
     checks:{custom(l,T){const sol=K.solve(mod,l,{full:true});T.assert(!sol.limited&&sol.deadEnds===0,'すべての足場から戻るか出口へ進める');T.assert(l.start.y>l.goal.y,'入口は下、出口は上');
       for(const p of l.ropes)for(const [a,d] of [[p.a,p.ad],[p.b,p.bd]]){const [dx,dy]=K.DIRS[d];T.assert(!floor(l,a.z,a.x+dx,a.y+dy),'矢印は足場の外を向く');}}},
-    draw(R,l,s){const c=R.ctx,t=R.tile;for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++)if(l.floors[y][x]){R.floor(x,y);c.fillStyle=['#3e6477','#536d54','#796442','#65557c'][l.zones[y][x]%4];c.fillRect(x*t+2,y*t+2,t-4,t-4);}
-      l.ropes.forEach((p,i)=>{for(const [a,b,d] of [[p.a,p.b,p.ad],[p.b,p.a,p.bd]]){c.fillStyle=p.type==='swing'?'#b6df98':'#f1ce83';c.fillRect((a.x+.08)*t,(a.y+.08)*t,.84*t,.84*t);
-        c.strokeStyle='#705022';c.lineWidth=t*.045;c.beginPath();c.moveTo((a.x+.23)*t,(a.y+.15)*t);
-        if(p.type==='swing')c.quadraticCurveTo((a.x+.5)*t,(a.y+.51)*t,(a.x+.77)*t,(a.y+.15)*t);
-        else{c.lineTo((a.x+.23)*t,(a.y+.42)*t);c.moveTo((a.x+.77)*t,(a.y+.15)*t);c.lineTo((a.x+.77)*t,(a.y+.42)*t);}
-        c.stroke();c.fillStyle='#26313c';c.font=t*.21+'px sans-serif';c.textAlign='center';
-        c.fillText((i+1)+(p.type==='swing'?' 振':' 登'),(a.x+.5)*t,(a.y+.57)*t);
-        c.fillText(({N:'↑',E:'→',S:'↓',W:'←'}[d])+' '+(b.z+1)+'段',(a.x+.5)*t,(a.y+.82)*t);}});
-      R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);R.player(R.px,R.py,R.facing,R.now);}
+    draw(R,l,s,anim){const c=R.ctx,t=R.tile;
+      for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++)if(l.floors[y][x]){R.floor(x,y);const z=l.zones[y][x];c.fillStyle='rgba(35,31,33,'+(.2*(3-z))+')';c.fillRect(x*t,y*t,t,t);}
+      // 高さの違う隣の床は、崖の縁で歩けない境目を見せる。
+      for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++)if(l.floors[y][x])for(const d of K.ORDER){const [dx,dy]=K.DIRS[d],z=l.zones[y][x],low=l.zones[y+dy]?.[x+dx];if(low>=0&&low<z)R.cliff(x,y,d,z-low);}
+      l.ropes.forEach((p,i)=>{for(const [a,b,d] of [[p.a,p.b,p.ad],[p.b,p.a,p.bd]]){R.ropeDock(a.x,a.y,d,p.type==='swing',i);}});
+      R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);
+      const jump=anim?.result.used.length?Math.sin(anim.t*Math.PI)*t*.25:0;c.save();c.translate(0,-jump);R.player(R.px,R.py,R.facing,R.now);c.restore();// 札は「ロープの向きの矢印＋行き先の段」
+      l.ropes.forEach(p=>{for(const [a,b,d] of [[p.a,p.b,p.ad],[p.b,p.a,p.bd]])R.tag(a.x,a.y,({N:'↑',E:'→',S:'↓',W:'←'}[d]||'')+(b.z+1));});R.tag(R.px-.65,R.py+.62,s.z+1,'#7c5f22');}
   };K.register(mod);
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
 
@@ -7510,9 +7533,13 @@ draw(R,l,s,anim){const c=R.ctx,t=R.tile;for(let y=0;y<l.h;y++)for(let x=0;x<l.w;
     invariant(l,s){return !l.floors[s.py]?.[s.px]?'床のない所にいる':s.rot.length!==l.wires.length||s.rot.some((r,i)=>!Number.isInteger(r)||r<0||r>=(l.wires[i].shape==='line'?2:4))?'線の向きが不正':null;},
     checks:{custom(l,T){T.assert(!K.solve(mod,{...l,source:{...l.source,enabled:false}}).found,'電源なしでは出口へ行けない');T.assert(l.start.y>l.goal.y,'入口は下、出口は上');
       const sol=K.solve(mod,l);let s=mod.initial(l);const lit=new Set();for(const d of sol.path){s=mod.step(l,s,d,{}).state;for(const i of power(l,s).lit)lit.add(i);}T.assert(lit.size===l.wires.length,'全ての線が電源につながる');}},
-    draw(R,l,s){const c=R.ctx,t=R.tile,p=power(l,s);for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++){if(l.walls[y][x])R.wall(x,y);else if(l.floors[y][x])R.floor(x,y);}
-      l.wires.forEach((w,i)=>{c.fillStyle='#3e4856';c.fillRect((w.x+.08)*t,(w.y+.08)*t,.84*t,.84*t);c.strokeStyle=p.lit.has(i)?'#ffe67a':'#a3b1c0';c.lineWidth=t*.14;c.beginPath();for(const d of ports(w,s.rot[i])){const [dx,dy]=K.DIRS[K.ORDER[d]];c.moveTo((w.x+.5)*t,(w.y+.5)*t);c.lineTo((w.x+.5+dx*.47)*t,(w.y+.5+dy*.47)*t);}c.stroke();});
-      c.fillStyle='#d4b845';c.fillRect((l.source.x+.1)*t,(l.source.y+.1)*t,.8*t,.8*t);R.text(l.source.x,l.source.y,'電↑');c.fillStyle=p.open?'#468c72':'#685373';c.fillRect(l.door.x*t,l.door.y*t,t,t);R.text(l.door.x,l.door.y,p.open?'開':'閉');
+    draw(R,l,s,anim){const p=power(l,s);
+      for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++){if(l.walls[y][x])R.wall(x,y);else if(l.floors[y][x])R.floor(x,y);}
+      l.wires.forEach((w,i)=>R.wireFloor(w.x,w.y,ports(w,s.rot[i]).map(d=>K.ORDER[d]).join(''),p.lit.has(i)));
+      R.powerSource(l.source.x,l.source.y,l.source.dir);
+      // 扉の電気の口は、線をつなぐ側の端に残す。
+      const [dx,dy]=K.DIRS[l.door.dir],c=R.ctx,t=R.tile;c.strokeStyle=p.open?'#ffe494':'#b18b5b';c.lineWidth=t*.12;c.beginPath();c.moveTo((l.door.x+.5)*t,(l.door.y+.5)*t);c.lineTo((l.door.x+.5+dx*.5)*t,(l.door.y+.5+dy*.5)*t);c.stroke();
+      R.door(l.door.x,l.door.y+.5,'N',p.open?1:0,4);
       R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);R.player(R.px,R.py,R.facing,R.now);}
   };K.register(mod);
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
@@ -7603,10 +7630,12 @@ draw(R,l,s,anim){const c=R.ctx,t=R.tile;for(let y=0;y<l.h;y++)for(let x=0;x<l.w;
     invariant(l,s){if(!floor(l,s.px,s.py))return '床のない所にいる';if(typeof s.ready!=='boolean'||typeof s.won!=='boolean')return '転送の状態が不正';return null;},
     checks:{custom(l,T){const sol=K.solve(mod,l,{full:true});T.assert(sol.deadEnds===0,'どの部屋からも戻れる');
       T.assert(l.start.y>l.goal.y,'入口は下、出口は上');}},
-    draw(R,l,s){for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++){if(l.walls[y][x])R.wall(x,y);else if(floor(l,x,y))R.floor(x,y);}
+    draw(R,l,s,anim){for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++){if(l.walls[y][x])R.wall(x,y);else if(floor(l,x,y))R.floor(x,y);}
       R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);
-      l.pairs.forEach((p,i)=>[p.a,p.b].forEach(a=>{const t=R.tile;R.ctx.fillStyle=['#8678df','#47b9c1','#d9a44a'][i%3];R.ctx.fillRect((a.x+.14)*t,(a.y+.14)*t,.72*t,.72*t);R.text(a.x,a.y,String(i+1));}));
-      if(l.returnPair){R.text(l.returnPair.a.x,l.returnPair.a.y,s.won?'帰↓':'帰×');R.text(l.returnPair.b.x,l.returnPair.b.y,'着');}
+      l.pairs.forEach((p,i)=>[p.a,p.b].forEach(a=>{const flash=anim?.result.used.includes('p'+i)?Math.sin(anim.t*Math.PI):0;R.warp(a.x,a.y,i,R.now,flash);R.routeBadge(a.x,a.y,i,.29);}));
+      if(l.returnPair){const p=l.returnPair,c=R.ctx,t=R.tile;R.warp(p.a.x,p.a.y,4,R.now,0);
+        if(!s.won){c.fillStyle='rgba(24,28,38,.7)';c.beginPath();c.ellipse((p.a.x+.5)*t,(p.a.y+.5)*t,t*.45,t*.43,0,0,Math.PI*2);c.fill();}
+        R.platform(p.b.x,p.b.y,1,1);R.routeBadge(p.b.x,p.b.y,4,.4);}
       R.player(R.px,R.py,R.facing,R.now);}
   };K.register(mod);
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
@@ -7657,7 +7686,7 @@ draw(R,l,s,anim){const c=R.ctx,t=R.tile;for(let y=0;y<l.h;y++)for(let x=0;x<l.w;
     layers[start.z][start.y][start.x]='S';layers[goal.z][goal.y][goal.x]='G';
     return {id:'basic',name:'基本',layers:layers.map(a=>a.map(r=>r.join(''))),start,goal,
       pairs:points.map((p,i)=>({a:{...p,z:order[i]},b:{...p,z:order[i+1]}})),
-      hint:'四角い印へ入ると、同じ場所の別の段へ移るよ。明るい道が今いる段、細い線は別の段です。'};
+      hint:'光る輪へ入ると、同じ場所の別の段へ移るよ。明るい道が今いる段、細い線は別の段です。'};
   }
   // 難しく：1段→2段→3段→2段→1段と行き来する。印に着くと、となりの2〜3方向へ降りられ、
   // 正しいのは1つだけ（ほかは行き止まりで、戻ると4手の損）。行き止まりの道は別の段の道と重なって見える。
@@ -7687,12 +7716,14 @@ draw(R,l,s,anim){const c=R.ctx,t=R.tile;for(let y=0;y<l.h;y++)for(let x=0;x<l.w;
     checks:{custom(l,T){const sol=K.solve(mod,l,{full:true});T.assert(!sol.limited&&sol.deadEnds===0,'すべての道から戻るか出口へ進める');T.assert(l.start.y>l.goal.y,'入口は下、出口は上');
       for(let z=0;z<3;z++){const no={...mod,step:(l,s,d,c)=>{const r=mod.step(l,s,d,c);return r?.state.z===z?null:r;}};T.assert(z===l.start.z||!K.solve(no,l).found,'3段とも解に必要');}
       for(const p of l.pairs)T.assert(p.a.x===p.b.x&&p.a.y===p.b.y,'遠方への転送にしない');}},
-    draw(R,l,s){const c=R.ctx,t=R.tile;
+    draw(R,l,s,anim){const c=R.ctx,t=R.tile;
+      // 別の段は、前と同じ場所・大きさの細い輪郭だけ。床の影から別段の形を増やさない。
+      R.wallsFrom((x,y)=>!floor(l,s.z,x,y));
       for(let z=0;z<3;z++)if(z!==s.z)for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++)if(floor(l,z,x,y)){c.strokeStyle=['#558bb0','#72a47e','#ab90c1'][z];c.lineWidth=1;c.strokeRect((x+.2+z*.06)*t,(y+.2+z*.06)*t,.5*t,.5*t);}
-      for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++)if(floor(l,s.z,x,y)){R.floor(x,y);c.fillStyle=['#335c76','#426b4d','#68507d'][s.z];c.fillRect(x*t+2,y*t+2,t-4,t-4);}
-      for(const p of l.pairs)for(const [a,b] of [[p.a,p.b],[p.b,p.a]])if(a.z===s.z){c.fillStyle='#cba952';c.fillRect((a.x+.1)*t,(a.y+.1)*t,.8*t,.8*t);R.text(a.x,a.y,(s.z+1)+'→'+(b.z+1));}
-      if(s.z===l.start.z)R.entrance(l.start.x,l.start.y);if(s.z===l.goal.z)R.goal(l.goal.x,l.goal.y,R.now);R.player(R.px,R.py,R.facing,R.now);
-      c.fillStyle='#fff';c.font=t*.2+'px sans-serif';c.textAlign='center';c.fillText((s.z+1)+'段',(R.px+.5)*t,(R.py+.97)*t);}
+      for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++)if(floor(l,s.z,x,y)){R.floor(x,y);c.fillStyle=['rgba(18,43,65,.53)','rgba(52,100,65,.3)','rgba(138,99,162,.15)'][s.z];c.fillRect(x*t,y*t,t,t);}
+      for(const p of l.pairs)for(const [a,b] of [[p.a,p.b],[p.b,p.a]])if(a.z===s.z){const flash=anim?.from.z!==s.z&&anim?.result.used.length?Math.sin(anim.t*Math.PI):0;
+        R.warp(a.x,a.y,4,R.now,flash);}
+      if(s.z===l.start.z)R.entrance(l.start.x,l.start.y);if(s.z===l.goal.z)R.goal(l.goal.x,l.goal.y,R.now);R.player(R.px,R.py,R.facing,R.now);for(const p of l.pairs)for(const [a,b] of [[p.a,p.b],[p.b,p.a]])if(a.z===s.z)R.tag(a.x,a.y,'→'+(b.z+1));R.tag(R.px-.65,R.py+.62,s.z+1,'#7c5f22');}
   };K.register(mod);
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
 
@@ -7750,7 +7781,7 @@ draw(R,l,s,anim){const c=R.ctx,t=R.tile;for(let y=0;y<l.h;y++)for(let x=0;x<l.w;
     return {id:hard?'hard':'basic',name:hard?'難しく':'基本',map:rows.map(r=>r.join('')),platforms,switches,
       // 難しくは、足場のはじめの向きをばらばらにした（2026-12-05。帰り道で最初の足場へ戻る所も、回して出した腕を渡るようにするため）
       rot:hard?[3,2,1]:platforms.map(()=>0),
-      hint:'同じ数字のスイッチへぶつかると、足場が右へ回るよ。足場から降りて、道のつながりを変えよう。',
+      hint:'同じ飾りのスイッチへぶつかると、足場が右へ回るよ。足場から降りて、道のつながりを変えよう。',
       ...(hard?{harder:'3色をつないで奥へ渡り、別のスイッチで最初の足場を回し直します。行きと帰りで違うつながりを作ります。'}:{})};
   }
   const mod={id:'w7-8',world:7,stage:8,input:{queue:'drop',repeat:false},title:'色スイッチで90度回る足場',kind:'マス目に直す',memo:'W7-8 色スイッチで90度回る足場',view:{mode:'follow'},levels:[level(false),level(true)],tests,
@@ -7766,7 +7797,7 @@ draw(R,l,s,anim){const c=R.ctx,t=R.tile;for(let y=0;y<l.h;y++)for(let x=0;x<l.w;
     initial:l=>({px:l.start.x,py:l.start.y,rot:l.rot.slice()}),key:s=>s.px+','+s.py+'|'+s.rot.join(','),isGoal:(l,s)=>s.px===l.goal.x&&s.py===l.goal.y,
     instances:l=>l.rot.map((_,i)=>({id:'c'+i,label:'スイッチと足場 '+(i+1)})),
     step(l,s,d,c={}){if(!K.DIRS[d])return null;const [dx,dy]=K.DIRS[d],x=s.px+dx,y=s.py+dy,b=l.switches.find(b=>b.x===x&&b.y===y);
-      if(b){if(c.blocked?.has('c'+b.color)||l.platforms.some(p=>p.color===b.color&&occupied(p,s.rot[p.color],s.px,s.py)))return null;const rot=s.rot.slice();rot[b.color]=(rot[b.color]+1)%4;return {state:{...s,rot},used:['c'+b.color],msg:(b.color+1)+'の足場が右へ回った'};}
+      if(b){if(c.blocked?.has('c'+b.color)||l.platforms.some(p=>p.color===b.color&&occupied(p,s.rot[p.color],s.px,s.py)))return null;const rot=s.rot.slice();rot[b.color]=(rot[b.color]+1)%4;return {state:{...s,rot},used:['c'+b.color],msg:'同じ色の足場が右へ回った'};}
       if(!walk(l,s,x,y))return null;const a=platform(l,s,s.px,s.py),to=platform(l,s,x,y),used=[];
       // 足場の境目をまたぐ手は、またぐ腕のマスが「はじめの向きには無い」時だけ「使った」に数える（2026-12-05 決めたこと7）。
       // はじめの向きのままでも在る腕は、回さなくても在る床と同じなので数えない。止めている色も数えない
@@ -7775,10 +7806,14 @@ draw(R,l,s,anim){const c=R.ctx,t=R.tile;for(let y=0;y<l.h;y++)for(let x=0;x<l.w;
     invariant(l,s){if(s.rot.length!==l.rot.length||s.rot.some(v=>!Number.isInteger(v)||v<0||v>3)||!walk(l,s,s.px,s.py))return '向きか自分の足場が不正';
       const cells=new Set();for(const p of l.platforms)for(let y=p.y-1;y<=p.y+1;y++)for(let x=p.x-1;x<=p.x+1;x++)if(occupied(p,s.rot[p.color],x,y)){const k=xy(x,y);if(cells.has(k)||l.fixed.has(k)||l.walls[y]?.[x])return '動く足場がほかの物と重なる';cells.add(k);}return null;},
     checks:{custom(l,T){T.assert(l.start.y>l.goal.y,'入口は下、出口は上');const sol=K.solve(mod,l);let s=mod.initial(l),cross=new Set();for(const d of sol.path){s=mod.step(l,s,d,{}).state;const p=platform(l,s,s.px,s.py);if(p)cross.add(p.color);}T.assert(cross.size===l.rot.length,'全色の足場を歩く');}},
-    draw(R,l,s){const c=R.ctx,t=R.tile,colors=['#ce985a','#5b9eb7','#8ea865'];
+    draw(R,l,s,anim){const c=R.ctx,t=R.tile;
       for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++){if(l.walls[y][x])R.wall(x,y);else if(l.fixed.has(xy(x,y)))R.floor(x,y);}
-      for(const p of l.platforms){for(let y=p.y-1;y<=p.y+1;y++)for(let x=p.x-1;x<=p.x+1;x++)if(occupied(p,s.rot[p.color],x,y)){c.fillStyle=colors[p.color%3];c.fillRect(x*t+1,y*t+1,t-2,t-2);}R.text(p.x,p.y,String(p.color+1));}
-      for(const b of l.switches){R.floor(b.x,b.y);c.fillStyle=colors[b.color%3];c.fillRect((b.x+.12)*t,(b.y+.12)*t,.76*t,.76*t);R.text(b.x,b.y,String(b.color+1)+'↻');}
+      l.platforms.forEach(p=>{let r=s.rot[p.color];if(anim&&anim.from.rot[p.color]!==r)r=anim.from.rot[p.color]+anim.e;
+        c.save();c.translate((p.x+.5)*t,(p.y+.5)*t);c.rotate(r*Math.PI/2);c.translate(-(p.x+.5)*t,-(p.y+.5)*t);
+        // 真ん中と直角の2本の腕を、ひと続きの鉄の台として回す。
+        for(const [dx,dy] of [[0,0],[0,-1],[1,0]])R.lift(p.x+dx,p.y+dy,p.color);
+        R.routeBadge(p.x,p.y,p.color,.4);c.restore();});
+      for(const b of l.switches){R.floor(b.x,b.y);R.turnSwitch(b.x,b.y,b.color);}
       R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);R.player(R.px,R.py,R.facing,R.now);}
   };K.register(mod);
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
@@ -7851,13 +7886,13 @@ function custom(l,T){
 function lonely(l){const on=new Set(K.solve(mod,l,{full:true}).states.map(s=>s.px+','+s.py));const out=[];for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++)if(l.floors[y][x]&&!same({x,y},l.pen)&&!on.has(x+','+y))out.push('だれも行けない床 ('+x+','+y+')');return out;}
 const mod={id:'w8-1',world:8,stage:1,title:'群れを囲いへ',kind:'本家どおり',memo:'W8-1 近づくと逃げる群れを追い込む',view:{mode:'follow'},
  levels:[{"id":"basic","name":"基本","hint":"動物のとなりに行くと、動物は反対側へ1マス逃げます。全員を緑の囲いへ入れて、上の出口へ。","map":["#########","##.#P#.##","##...G.##","##.#...##","##.....##","##..S.###","#########"],"animals":[{"x":5,"y":4},{"x":3,"y":4}]},{"id":"hard","name":"難しく","hint":"動物のとなりに行くと、動物は反対側へ1マス逃げます。全員を緑の囲いへ入れて、上の出口へ。","map":["#########","##.#P#.##","##...G.##","##.....##","##....###","##..S..##","#########"],"animals":[{"x":3,"y":3},{"x":5,"y":3},{"x":4,"y":4}],"harder":"3匹が同じ回り道を使います。先に囲いへ入れる動物を考えて、残りの背後へ回ります。"}],parse,initial,step,isGoal,key:s=>[s.px,s.py,...s.animals.map(p=>p?p.x+','+p.y:'-')].join('|'),instances:l=>l.animals.map((_,i)=>({id:'a'+i,label:'動物'+(i+1)})),invariant,tests,checks:{custom},
- draw(R,l,s){
-  const c=R.ctx,t=R.tile;
-  for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++){if(l.walls[y][x])R.wall(x,y);else if(floor(l,x,y))R.floor(x,y);}
-  R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);
-  c.fillStyle='#3f8265';c.fillRect(l.pen.x*t+2,l.pen.y*t+2,t-4,t-4);R.text(l.pen.x,l.pen.y,(s.animals.length-s.animals.filter(Boolean).length)+'/'+s.animals.length);
-  s.animals.forEach((p,i)=>{if(!p)return;c.fillStyle=['#f1d5ad','#d4bbf3','#ffd66b','#a4d8e5'][i];c.beginPath();c.arc((p.x+.5)*t,(p.y+.5)*t,t*.31,0,Math.PI*2);c.fill();c.fillStyle='#342c28';c.fillRect((p.x+.58)*t,(p.y+.36)*t,t*.08,t*.1);});
-  if(s.animals.some(Boolean))R.text(l.goal.x,l.goal.y,'閉');R.player(R.px,R.py,R.facing,R.now);
+ draw(R,l,s,anim){const c=R.ctx,t=R.tile;for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++){if(l.walls[y][x])R.wall(x,y);else if(floor(l,x,y))R.floor(x,y);}R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);
+ const dir=K.ORDER.find(d=>floor(l,l.pen.x+K.DIRS[d][0],l.pen.y+K.DIRS[d][1]));R.pen(l.pen.x,l.pen.y,dir);
+ // 閉じた出口も上を歩けるので、扉の絵にしない（扉はぶつかる物に見える）。閉じている間は出口を暗くする
+ if(s.animals.some(Boolean)){c.fillStyle='rgba(10,12,22,.62)';c.fillRect(l.goal.x*t,l.goal.y*t,t,t);}
+ s.animals.forEach((p,i)=>{if(!p)return;const a=anim?.from.animals[i],u=anim?anim.e:1,dx=a?p.x-a.x:0,dy=a?p.y-a.y:0,dir=K.ORDER.find(d=>K.DIRS[d][0]===dx&&K.DIRS[d][1]===dy)||'N';R.sheep(a?a.x+dx*u:p.x,a?a.y+dy*u:p.y,i,dir);});
+ R.player(R.px,R.py,R.facing,R.now);
+ R.tag(l.pen.x,l.pen.y,(s.animals.length-s.animals.filter(Boolean).length)+'/'+s.animals.length,'#3c714e');
  }
 };K.register(mod);
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
@@ -7913,10 +7948,15 @@ const differ=(a,b)=>a.moves!==b.moves||a.min!==b.min||a.seqs!==b.seqs;
 function press(l,s,d){const[a,b]=K.DIRS[d],i=l.switches.findIndex(p=>same(p,s.px+a,s.py+b));return i>=0?'色'+l.switches[i].color:'';}
 const key=s=>[s.px,s.py,...s.bits].join(',');
 const colors=['#ee8178','#e9c351','#6eacf0'];
-const mod={id:'w8-2',world:8,stage:2,title:'色と水の壁',kind:'本家どおり',memo:'W8-2 色スイッチで水の壁を切り替える',view:{mode:'follow'},levels:[{"id":"basic","name":"基本","hint":"色の箱にぶつかると、同じ色の水が全部入れかわります（出ている水は止まり、止まっている水は出ます）。止まった水の上は通れます。","map":["#########","#G....###","####..###","#####.###","##.....##","##.....##","##..S..##","#########"],"switches":[{"x":2,"y":4,"color":0},{"x":4,"y":2,"color":1}],"water":[{"x":5,"y":3,"color":0,"on":true},{"x":3,"y":1,"color":1,"on":true}]},{"id":"hard","name":"難しく","hint":"色の箱にぶつかると、同じ色の水が全部入れかわります（出ている水は止まり、止まっている水は出ます）。同じ色の箱は、どれを押しても同じです。","map":["#########","###G#####","#...#####","#.......#","#.#.##..#","##....###","##.S...##","#########"],"switches":[{"x":5,"y":5,"color":0},{"x":1,"y":4,"color":1},{"x":7,"y":3,"color":0}],"water":[{"x":3,"y":4,"color":0,"on":true},{"x":3,"y":2,"color":0,"on":false},{"x":4,"y":3,"color":1,"on":true}],"harder":"同じ赤の水でも、はじめに出ている所と止まっている所があります。赤を押すたびに片方が開いて片方が閉じるので、どこで赤を押すかと順番を考えます。"}],parse,initial,step,isGoal,key,instances:l=>l.switches.map((_,i)=>({id:'s'+i,label:'スイッチ'+(i+1)})),tests,invariant,checks:{custom},
+const mod={id:'w8-2',world:8,stage:2,title:'色と水の壁',kind:'本家どおり',memo:'W8-2 色スイッチで水の壁を切り替える',view:{mode:'follow'},levels:[{"id":"basic","name":"基本","hint":"色のボタンにぶつかると、同じ色の水が全部入れかわります（出ている水は止まり、止まっている水は出ます）。止まった水の上は通れます。","map":["#########","#G....###","####..###","#####.###","##.....##","##.....##","##..S..##","#########"],"switches":[{"x":2,"y":4,"color":0},{"x":4,"y":2,"color":1}],"water":[{"x":5,"y":3,"color":0,"on":true},{"x":3,"y":1,"color":1,"on":true}]},{"id":"hard","name":"難しく","hint":"色のボタンにぶつかると、同じ色の水が全部入れかわります（出ている水は止まり、止まっている水は出ます）。同じ色のボタンは、どれを押しても同じです。","map":["#########","###G#####","#...#####","#.......#","#.#.##..#","##....###","##.S...##","#########"],"switches":[{"x":5,"y":5,"color":0},{"x":1,"y":4,"color":1},{"x":7,"y":3,"color":0}],"water":[{"x":3,"y":4,"color":0,"on":true},{"x":3,"y":2,"color":0,"on":false},{"x":4,"y":3,"color":1,"on":true}],"harder":"同じ赤い枠の水でも、はじめに出ている所と止まっている所があります。赤いボタンを押すたびに片方が開いて片方が閉じるので、どこで赤を押すかと順番を考えます。"}],parse,initial,step,isGoal,key,instances:l=>l.switches.map((_,i)=>({id:'s'+i,label:'スイッチ'+(i+1)})),tests,invariant,checks:{custom},
  draw(R,l,s){const c=R.ctx,t=R.tile;for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++){if(l.walls[y][x])R.wall(x,y);else if(floor(l,x,y))R.floor(x,y);}R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);
- l.water.forEach(p=>{c.fillStyle=colors[p.color];c.globalAlpha=active(p,s)?.85:.2;c.fillRect(p.x*t+2,p.y*t+2,t-4,t-4);c.globalAlpha=1;R.text(p.x,p.y,active(p,s)?'水':'・');});
- l.switches.forEach(p=>{c.fillStyle=colors[p.color];c.fillRect((p.x+.2)*t,(p.y+.2)*t,t*.6,t*.6);R.text(p.x,p.y,'押');});R.player(R.px,R.py,R.facing,R.now);}
+ // 水のある時は波と噴き出す水、止まると溝と口だけが残る。
+ l.water.forEach(p=>{const on=active(p,s),group=[3,4,0][p.color];if(on)R.water(p.x,p.y,R.now);
+  c.strokeStyle=colors[p.color];c.lineWidth=t*.075;c.strokeRect((p.x+.08)*t,(p.y+.08)*t,t*.84,t*.84);
+  c.fillStyle='#374552';c.fillRect((p.x+.13)*t,(p.y+.75)*t,t*.74,t*.15);
+  for(const dx of [.25,.5,.75]){c.fillStyle=on?'#9be8ff':'#171e2b';c.beginPath();c.ellipse((p.x+dx)*t,(p.y+.8)*t,t*.065,t*.04,0,0,7);c.fill();if(on){c.strokeStyle='#b5eeff';c.lineWidth=t*.045;c.beginPath();c.moveTo((p.x+dx)*t,(p.y+.73)*t);c.quadraticCurveTo((p.x+dx-.12)*t,(p.y+.4)*t,(p.x+dx)*t,(p.y+.24)*t);c.stroke();}}
+  R.routeBadge(p.x-.28,p.y-.28,group,.23);});
+ l.switches.forEach(p=>{const group=[3,4,0][p.color];R.plate(p.x,p.y,s.bits[p.color],group);R.routeBadge(p.x,p.y,group,.4);});R.player(R.px,R.py,R.facing,R.now); }
 };K.register(mod);
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
 
@@ -7993,14 +8033,20 @@ function orders(l){const full=K.solve(mod,l,{full:true}),M=full.moves,keys=new M
  return[...go(initial(l),M)].sort().join(',');}
 function lonely(l){const on=new Set(K.solve(mod,l,{full:true}).states.map(s=>s.px+','+s.py));const out=[];for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++)if(l.floors[y][x]&&!on.has(x+','+y))out.push('だれも行けない床 ('+x+','+y+')');return out;
 }
-const mod={id:'w8-3',world:8,stage:3,title:'動く的を捕まえる',kind:'マス目に直す',memo:'W8-3 動き回る的を追いつめて捕まえる',view:{mode:'follow'},levels:[{"id":"basic","name":"基本","hint":"的は、自分が動くたびに1マス逃げます。点線の丸は、その矢印の向きへ進んだ時に的が逃げる先です。逃げ道の無い所へ追いこんで、的へぶつかると捕まえられます。","map":["#########","##....###","##.G.#.##","####.#.##","##.#...##","##.S...##","#########"],"targets":[{"x":4,"y":5},{"x":4,"y":1}]},{"id":"hard","name":"難しく","hint":"的は、自分が動くたびに1マス逃げます。点線の丸は、その矢印の向きへ進んだ時に的が逃げる先です。逃げ道の無い所へ追いこんで、的へぶつかると捕まえられます。","map":["#########","###..####","##.#..###","##..G..##","##....###","##..S.###","#########"],"targets":[{"x":5,"y":3},{"x":3,"y":3},{"x":2,"y":4}],"harder":"3個の的を、3つの行き止まりへ1つずつ追いこみます。的は出口のマスを通れないので、出口も壁の代わりになります。追いこむ順番をまちがえると、捕まえられなくなります。"}],parse,initial,step,isGoal,key:s=>[s.px,s.py,...s.targets.map(p=>p?p.x+','+p.y:'-')].join('|'),instances:l=>l.targets.map((_,i)=>({id:'t'+i,label:'的'+(i+1)})),invariant,tests,checks:{custom},
- draw(R,l,s){const c=R.ctx,t=R.tile;for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++){if(l.walls[y][x])R.wall(x,y);else if(floor(l,x,y))R.floor(x,y);}R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);
- // 入力後の自分の位置で行き先が変わるため、押す向きごとに「的が逃げる先」のマスへ、的の色の点線の丸と押す向きの矢印を描く。
+const mod={id:'w8-3',world:8,stage:3,title:'動く的を捕まえる',kind:'マス目に直す',memo:'W8-3 動き回る的を追いつめて捕まえる',view:{mode:'follow'},levels:[{"id":"basic","name":"基本","hint":"的は、自分が動くたびに1マス逃げます。点線の輪は、中の矢じりの向きへ進んだ時に、同じ飾りの的が逃げる先です。逃げ道の無い所へ追いこんで、的へぶつかると捕まえられます。","map":["#########","##....###","##.G.#.##","####.#.##","##.#...##","##.S...##","#########"],"targets":[{"x":4,"y":5},{"x":4,"y":1}]},{"id":"hard","name":"難しく","hint":"的は、自分が動くたびに1マス逃げます。点線の輪は、中の矢じりの向きへ進んだ時に、同じ飾りの的が逃げる先です。逃げ道の無い所へ追いこんで、的へぶつかると捕まえられます。","map":["#########","###..####","##.#..###","##..G..##","##....###","##..S.###","#########"],"targets":[{"x":5,"y":3},{"x":3,"y":3},{"x":2,"y":4}],"harder":"3個の的を、3つの行き止まりへ1つずつ追いこみます。的は出口のマスを通れないので、出口も的にとっては壁の代わりになります（自分は出口の上を通れます）。追いこむ順番をまちがえると、捕まえられなくなります。"}],parse,initial,step,isGoal,key:s=>[s.px,s.py,...s.targets.map(p=>p?p.x+','+p.y:'-')].join('|'),instances:l=>l.targets.map((_,i)=>({id:'t'+i,label:'的'+(i+1)})),invariant,tests,checks:{custom},
+ draw(R,l,s,anim){const c=R.ctx,t=R.tile;for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++){if(l.walls[y][x])R.wall(x,y);else if(floor(l,x,y))R.floor(x,y);}R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);
  const hue=['#ee9969','#8fd5ba','#c9a4e8'],marks=new Map();
- K.ORDER.forEach((d,j)=>{const r=step(l,s,d);if(!r)return;r.state.targets.forEach((p,i)=>{if(!p||same(p,s.targets[i]))return;const k=i+':'+p.x+','+p.y;if(!marks.has(k))marks.set(k,{i,p,a:''});marks.get(k).a+=['↑','→','↓','←'][j];});});
- marks.forEach(({i,p,a})=>{c.save();c.strokeStyle=hue[i];c.lineWidth=t*.06;c.setLineDash([t*.1,t*.07]);c.beginPath();c.arc((p.x+.5)*t,(p.y+.5)*t,t*.33,0,Math.PI*2);c.stroke();c.restore();
-  c.fillStyle='#5a3f12';c.font='bold '+t*(a.length>2?.24:.34)+'px sans-serif';c.textAlign='center';c.textBaseline='middle';c.fillText(a,(p.x+.5)*t,(p.y+.52)*t,t*.8);});
- s.targets.forEach((p,i)=>{if(!p)return;c.fillStyle=hue[i];c.beginPath();c.arc((p.x+.5)*t,(p.y+.5)*t,t*.31,0,Math.PI*2);c.fill();R.text(p.x,p.y,String(i+1));});if(s.targets.some(Boolean))R.text(l.goal.x,l.goal.y,'閉');R.player(R.px,R.py,R.facing,R.now);}
+ K.ORDER.forEach(d=>{const r=step(l,s,d);if(!r)return;r.state.targets.forEach((p,i)=>{if(!p||same(p,s.targets[i]))return;const k=i+':'+p.x+','+p.y;if(!marks.has(k))marks.set(k,{i,p,dirs:[]});marks.get(k).dirs.push(d);});});
+ marks.forEach(({i,p,dirs})=>{c.save();c.strokeStyle=hue[i];c.lineWidth=t*.05;c.setLineDash([t*.09,t*.065]);c.beginPath();c.arc((p.x+.5)*t,(p.y+.5)*t,t*.4,0,7);c.stroke();c.restore();
+  R.routeBadge(p.x-.27,p.y-.27,[4,2,1][i],.19);dirs.forEach(d=>{const [dx,dy]=K.DIRS[d];R.chevron(p.x+dx*.32,p.y+dy*.32,d,hue[i],.22);});});
+ s.targets.forEach((p,i)=>{if(!p)return;const a=anim?.from.targets[i],u=anim?anim.e:1,x=a?a.x+(p.x-a.x)*u:p.x,y=a?a.y+(p.y-a.y)*u:p.y;
+  c.fillStyle='#36333f';c.beginPath();c.ellipse((x+.51)*t,(y+.63)*t,t*.32,t*.22,0,0,7);c.fill();
+  c.fillStyle=hue[i];c.strokeStyle='#5b4650';c.lineWidth=t*.04;c.beginPath();c.arc((x+.5)*t,(y+.46)*t,t*.29,0,7);c.fill();c.stroke();
+  c.strokeStyle='#fff0cd';c.lineWidth=t*.045;c.beginPath();c.arc((x+.5)*t,(y+.46)*t,t*.2,0,7);c.stroke();R.routeBadge(x,y-.04,[4,2,1][i],.25);
+  c.fillStyle='#5c5159';for(const dx of [.22,.68]){c.beginPath();c.arc((x+dx)*t,(y+.76)*t,t*.07,0,7);c.fill();}});
+ // 閉じた出口も上を歩けるので、扉の絵にしない（扉はぶつかる物に見える）。閉じている間は出口を暗くする
+ if(s.targets.some(Boolean)){c.fillStyle='rgba(10,12,22,.62)';c.fillRect(l.goal.x*t,l.goal.y*t,t,t);}
+ R.player(R.px,R.py,R.facing,R.now); }
 };K.register(mod);
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
 
@@ -8061,7 +8107,9 @@ const bounce=r=>r.used.filter(id=>id[0]==='b').join('+');
 const key=s=>s.px+','+s.py;
 const mod={id:'w8-4',world:8,stage:4,title:'坂とバネ',kind:'マス目に直す',memo:'W8-4 下り坂と、はじくバネ',view:{mode:'follow'},levels:[{"id":"basic","name":"基本","hint":"坂では、1手ごとに下へ1マス流れます。バネにぶつかるか、坂からバネの上へ流れると、矢印の向きへ2マス飛びます。","map":["#########","#G.....##","#....####","#.##...##","#..##...#","#####...#","######.S#","#########"],"slopes":[{"x":5,"y":3},{"x":6,"y":3},{"x":5,"y":4},{"x":6,"y":4},{"x":7,"y":4},{"x":6,"y":5},{"x":7,"y":5}],"springs":[{"x":4,"y":3,"dir":"N"},{"x":5,"y":5,"dir":"N"},{"x":6,"y":6,"dir":"N"}]},{"id":"hard","name":"難しく","hint":"坂では1手ごとに下へ1マス流れます。バネにぶつかるか、坂からバネへ流れると2マス飛びます。くぼみに落ちると出られません。","harder":"バネを乗りついで上まで登った後、広い坂を下りながら、出られないくぼみに落ちない道を選んで、出口のくぼみへ下ります。","map":["###########","###....####","##...#..###","#....#...##","#....#...##","#....##..##","#....##..##","#....###.S#","#....######","#.#.#######","#.#..######","#G##.######","###########"],"slopes":[{"x":3,"y":1},{"x":2,"y":2},{"x":3,"y":2},{"x":4,"y":2},{"x":6,"y":2},{"x":7,"y":2},{"x":1,"y":3},{"x":2,"y":3},{"x":3,"y":3},{"x":4,"y":3},{"x":6,"y":3},{"x":7,"y":3},{"x":8,"y":3},{"x":1,"y":4},{"x":2,"y":4},{"x":3,"y":4},{"x":4,"y":4},{"x":7,"y":4},{"x":8,"y":4},{"x":1,"y":5},{"x":2,"y":5},{"x":3,"y":5},{"x":4,"y":5},{"x":7,"y":5},{"x":8,"y":5},{"x":1,"y":6},{"x":2,"y":6},{"x":3,"y":6},{"x":4,"y":6},{"x":8,"y":6},{"x":1,"y":7},{"x":2,"y":7},{"x":3,"y":7},{"x":4,"y":7},{"x":1,"y":8},{"x":3,"y":8},{"x":1,"y":9},{"x":3,"y":9},{"x":1,"y":10}],"springs":[{"x":6,"y":1,"dir":"W"},{"x":6,"y":4,"dir":"N"},{"x":7,"y":6,"dir":"N"},{"x":8,"y":7,"dir":"N"}]}],parse,initial,step,isGoal,key,instances:l=>[...l.springs.map((_,i)=>({id:'b'+i,label:'バネ'+(i+1)})),...[...new Set(l.slopes.map(p=>p.id))].map(id=>({id,label:'坂'+id}))],tests,invariant,
  checks:{c2:'skip',c2Why:'坂は重力を止めると登りやすくなり、1つずつ止めても解けることがある。各バネは発射を止めると着けないこと、各坂は重力を止めると手数・バネの回数・順番のどれかが変わることをcustomで確かめる。',custom},
- draw(R,l,s){const c=R.ctx,t=R.tile;for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++){if(l.walls[y][x])R.wall(x,y);else if(floor(l,x,y))R.floor(x,y);}l.slopes.forEach(p=>{c.fillStyle='#8b8462';c.fillRect(p.x*t+1,p.y*t+1,t-2,t-2);R.text(p.x,p.y,'↓');});R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);l.springs.forEach(p=>{c.fillStyle='#e4a470';c.fillRect((p.x+.1)*t,(p.y+.1)*t,t*.8,t*.8);R.text(p.x,p.y,{N:'⇧',E:'⇨',S:'⇩',W:'⇦'}[p.dir]);});R.player(R.px,R.py,R.facing,R.now);}
+ draw(R,l,s,anim){const c=R.ctx,t=R.tile;for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++){if(l.walls[y][x])R.wall(x,y);else if(floor(l,x,y))R.floor(x,y);}R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);
+ l.slopes.forEach(p=>R.slope(p.x,p.y,'S'));l.springs.forEach(p=>R.spring(p.x,p.y,p.dir));
+ const jump=anim?.result.used.some(id=>id[0]==='b')?Math.sin(anim.t*Math.PI)*t*.3:0;c.save();c.translate(0,-jump);R.player(R.px,R.py,R.facing,R.now);c.restore(); }
 };K.register(mod);
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
 
@@ -8122,12 +8170,13 @@ const differ=(a,b)=>a.moves!==b.moves||a.min!==b.min||a.seqs!==b.seqs;
 const turn=r=>r.used.join('+');
 const key=s=>[s.px,s.py,...s.rot].join(',');
 const hue=['#ffe369','#7fd0ff'],edge=['#d4ab48','#3f8fd0'];
-const mod={id:'w8-5',world:8,stage:5,title:'鏡と光の道',kind:'オリジナル',memo:'W8-5 鏡で光を曲げて的に当てる',view:{mode:'follow'},levels:[{"id":"basic","name":"基本","hint":"鏡にぶつかると、／と＼が入れかわります。光を黄色い的へ当てると、出口への扉が開きます。","map":["#########","#...G#..#","#.......#","##....#.#","#.....###","#..S.####","#.#...###","#########"],"source":{"x":2,"y":4,"dir":"E"},"mirrors":[{"x":4,"y":4,"slash":1},{"x":4,"y":2,"slash":1}],"targets":[{"x":5,"y":2}],"door":{"x":3,"y":1}},{"id":"hard","name":"難しく","hint":"鏡にぶつかると、／と＼が入れかわります。黄色い的が光ると黄色い扉、青い的が光ると青い扉が開きます。","map":["###########","#######G###","#######.###","#####....##","#.......###","#..S...####","#.....#####","###########"],"source":{"x":1,"y":4,"dir":"E"},"mirrors":[{"x":5,"y":4,"slash":0},{"x":5,"y":3,"slash":1}],"targets":[{"x":5,"y":6,"color":0},{"x":8,"y":3,"color":1}],"doors":[{"x":6,"y":5,"color":0},{"x":7,"y":2,"color":1}],"harder":"扉が2つあり、黄色と青の的でそれぞれ開きます。先に作った光の道を、あとで向け直す順番を考えます。"}],parse,initial,step,isGoal,key,instances:l=>l.mirrors.map((_,i)=>({id:'m'+i,label:'鏡'+(i+1)})),tests,invariant,checks:{custom},
- draw(R,l,s){const c=R.ctx,t=R.tile,tr=trace(l,s);for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++){if(l.walls[y][x])R.wall(x,y);else if(floor(l,x,y))R.floor(x,y);}R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);
- c.strokeStyle='#ffe275';c.lineWidth=t*.08;c.beginPath();c.moveTo((l.source.x+.5)*t,(l.source.y+.5)*t);for(const p of tr.cells)c.lineTo((p.x+.5)*t,(p.y+.5)*t);c.stroke();
- l.targets.forEach((p,i)=>{c.fillStyle=tr.lit[i]?hue[p.color]:'#586170';c.beginPath();c.arc((p.x+.5)*t,(p.y+.5)*t,t*.23,0,7);c.fill();c.strokeStyle=edge[p.color];c.lineWidth=t*.07;c.stroke();});
- l.mirrors.forEach((p,i)=>{c.fillStyle='#66909c';c.fillRect((p.x+.1)*t,(p.y+.1)*t,t*.8,t*.8);c.strokeStyle='#e4fcff';c.lineWidth=t*.09;c.beginPath();c.moveTo((p.x+.23)*t,(p.y+(s.rot[i]?.23:.77))*t);c.lineTo((p.x+.77)*t,(p.y+(s.rot[i]?.77:.23))*t);c.stroke();});
- c.fillStyle='#ad792e';c.fillRect((l.source.x+.16)*t,(l.source.y+.16)*t,t*.68,t*.68);R.text(l.source.x,l.source.y,'光');l.doors.forEach((p,i)=>{c.fillStyle=tr.opens[i]?'#71c6a055':'#8c596c';c.fillRect(p.x*t+2,p.y*t+2,t-4,t-4);c.strokeStyle=edge[p.color];c.lineWidth=t*.08;c.strokeRect(p.x*t+t*.08,p.y*t+t*.08,t*.84,t*.84);R.text(p.x,p.y,tr.opens[i]?'開':'閉');});R.player(R.px,R.py,R.facing,R.now);}
+const mod={id:'w8-5',world:8,stage:5,title:'鏡と光の道',kind:'オリジナル',memo:'W8-5 鏡で光を曲げて的に当てる',view:{mode:'follow'},levels:[{"id":"basic","name":"基本","hint":"鏡にぶつかると、斜めの鏡が反対向きに回ります。光を黄色い的へ当てると、出口への扉が開きます。","map":["#########","#...G#..#","#.......#","##....#.#","#.....###","#..S.####","#.#...###","#########"],"source":{"x":2,"y":4,"dir":"E"},"mirrors":[{"x":4,"y":4,"slash":1},{"x":4,"y":2,"slash":1}],"targets":[{"x":5,"y":2}],"door":{"x":3,"y":1}},{"id":"hard","name":"難しく","hint":"鏡にぶつかると、斜めの鏡が反対向きに回ります。黄色い的が光ると黄色い扉、青い的が光ると青い扉が開きます。","map":["###########","#######G###","#######.###","#####....##","#.......###","#..S...####","#.....#####","###########"],"source":{"x":1,"y":4,"dir":"E"},"mirrors":[{"x":5,"y":4,"slash":0},{"x":5,"y":3,"slash":1}],"targets":[{"x":5,"y":6,"color":0},{"x":8,"y":3,"color":1}],"doors":[{"x":6,"y":5,"color":0},{"x":7,"y":2,"color":1}],"harder":"扉が2つあり、黄色と青の的でそれぞれ開きます。先に作った光の道を、あとで向け直す順番を考えます。"}],parse,initial,step,isGoal,key,instances:l=>l.mirrors.map((_,i)=>({id:'m'+i,label:'鏡'+(i+1)})),tests,invariant,checks:{custom},
+ draw(R,l,s){const c=R.ctx,t=R.tile;for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++){if(l.walls[y][x])R.wall(x,y);else if(floor(l,x,y))R.floor(x,y);}R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);
+ const tr=trace(l,s);c.lineJoin='round';c.lineCap='round';
+ for(const [col,width] of [['#bd843f',.15],['#ffdc6f',.09],['#fff9cb',.035]]){c.strokeStyle=col;c.lineWidth=t*width;c.beginPath();c.moveTo((l.source.x+.5)*t,(l.source.y+.5)*t);for(const p of tr.cells)c.lineTo((p.x+.5)*t,(p.y+.5)*t);c.stroke();}
+ l.targets.forEach((p,i)=>R.receiver(p.x,p.y,tr.lit[i],p.color?0:4));
+ l.mirrors.forEach((p,i)=>R.mirror(p.x,p.y,s.rot[i]));R.lightSource(l.source.x,l.source.y,l.source.dir);
+ l.doors.forEach((p,i)=>{const group=p.color?0:4;R.door(p.x,p.y+.5,'N',tr.opens[i]?1:0,group);R.routeBadge(p.x-.3,p.y-.29,group,.23);});R.player(R.px,R.py,R.facing,R.now); }
 };K.register(mod);
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
 
@@ -8224,15 +8273,21 @@ function custom(l,T){
 // ワールド8の共通の確かめ（土台に無いので、このファイルに置く）
 // 自分が一度も立てない床（物が置かれたマスは除く）は、壁にする
 function lonely(l,objs){const on=new Set(K.solve(mod,l,{full:true}).states.map(s=>s.px+','+s.py));objs.forEach(p=>on.add(p.x+','+p.y));const out=[];for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++)if(l.floors[y][x]&&!on.has(x+','+y))out.push('だれも行けない床 ('+x+','+y+')');return out;}
-const mod={id:'w8-6',world:8,stage:6,title:'見えない穴と探知機',kind:'本家どおり',memo:'W8-6 見えない落とし穴と探知機',view:{mode:'follow'},levels:[{"id":"basic","name":"基本","hint":"頭の上の表示で、近くの穴が分かります。「強」は上下左右のとなりに穴、「弱」は2歩先（ななめも）に穴、「反応なし」は2歩以内に穴がありません。表示をくらべて、穴のない道を選ぼう。","map":["#########","###...G.#","##......#","######.##","#.......#","#.....###","#...#.###","#...S####","#########"],"holes":[{"x":5,"y":2,"zone":0},{"x":2,"y":5,"zone":0}],"zones":[{"top":1,"bottom":7,"end":{"x":6,"y":1}}],"checkpoints":[]},{"id":"hard","name":"難しく","hint":"頭の上の表示で、近くの穴が分かります。「強」は上下左右のとなりに穴、「弱」は2歩先（ななめも）に穴、「反応なし」は2歩以内に穴がありません。「戻」の床に穴はありません。落ちると、最後にふんだ「戻」の床（まだなら入口）へ戻ります。","map":["#########","#...G.###","##......#","#....##.#","#.#.....#","#....#..#","#.#.....#","####.#.##","#####..##","####....#","##....#.#","#......##","#.##..S.#","#########"],"holes":[{"x":4,"y":9,"zone":0},{"x":6,"y":4,"zone":1},{"x":5,"y":2,"zone":1},{"x":1,"y":6,"zone":1}],"zones":[{"top":7,"bottom":12,"end":{"x":6,"y":7}},{"top":1,"bottom":6,"end":{"x":4,"y":1}}],"checkpoints":[{"x":6,"y":7}],"harder":"「強」が出る所が2か所あります。それまでの「反応なし」「弱」で安全と分かったマスだけを選んで進みます。"}],parse,initial,step,isGoal,key:s=>[s.px,s.py,s.checkpoint,s.seen,s.done].join(','),instances:l=>l.zones.map((_,i)=>({id:'z'+i,label:'探知する区画'+(i+1)})),tests,invariant,fairPath:l=>fair(l).path,signalAt:(l,p)=>signal(l,{px:p.x,py:p.y}),
+const mod={id:'w8-6',world:8,stage:6,title:'見えない穴と探知機',kind:'本家どおり',memo:'W8-6 見えない落とし穴と探知機',view:{mode:'follow'},levels:[{"id":"basic","name":"基本","hint":"頭の上の表示で、近くの穴が分かります。赤3灯（強）は上下左右のとなりに穴、黄2灯（弱）は2歩先（ななめも）に穴、緑1灯（反応なし）は2歩以内に穴がありません。表示をくらべて、穴のない道を選ぼう。","map":["#########","###...G.#","##......#","######.##","#.......#","#.....###","#...#.###","#...S####","#########"],"holes":[{"x":5,"y":2,"zone":0},{"x":2,"y":5,"zone":0}],"zones":[{"top":1,"bottom":7,"end":{"x":6,"y":1}}],"checkpoints":[]},{"id":"hard","name":"難しく","hint":"頭の上の表示で、近くの穴が分かります。赤3灯（強）は上下左右のとなりに穴、黄2灯（弱）は2歩先（ななめも）に穴、緑1灯（反応なし）は2歩以内に穴がありません。輪の矢じりのボタンに穴はありません。落ちると、最後にふんだ輪の矢じりのボタン（まだなら入口）へ戻ります。","map":["#########","#...G.###","##......#","#....##.#","#.#.....#","#....#..#","#.#.....#","####.#.##","#####..##","####....#","##....#.#","#......##","#.##..S.#","#########"],"holes":[{"x":4,"y":9,"zone":0},{"x":6,"y":4,"zone":1},{"x":5,"y":2,"zone":1},{"x":1,"y":6,"zone":1}],"zones":[{"top":7,"bottom":12,"end":{"x":6,"y":7}},{"top":1,"bottom":6,"end":{"x":4,"y":1}}],"checkpoints":[{"x":6,"y":7}],"harder":"「強」が出る所が2か所あります。それまでの「反応なし」「弱」で安全と分かったマスだけを選んで進みます。"}],parse,initial,step,isGoal,key:s=>[s.px,s.py,s.checkpoint,s.seen,s.done].join(','),instances:l=>l.zones.map((_,i)=>({id:'z'+i,label:'探知する区画'+(i+1)})),tests,invariant,fairPath:l=>fair(l).path,signalAt:(l,p)=>signal(l,{px:p.x,py:p.y}),
  checks:{c1:'skip',c1Why:'穴を知っていれば探知なしでも歩けるため、観測と両立する全候補で安全な道を選べるか検査する。',c2:'skip',c2Why:'各区画の探知だけを消すと、安全な経路を情報から保証できなくなることを検査する。',custom},
- draw(R,l,s){const c=R.ctx,t=R.tile;for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++){if(l.walls[y][x])R.wall(x,y);else if(floor(l,x,y))R.floor(x,y);}
- R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);l.checkpoints.forEach(p=>R.text(p.x,p.y,'戻'));
+ draw(R,l,s){
+ const c=R.ctx,t=R.tile;
+ // 未発見の穴を普通の床と区別しない。壁の影にも穴の位置を渡さない。
+ R.wallsFrom(l.walls);
+ for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++){if(l.walls[y][x])R.wall(x,y);else if(floor(l,x,y))R.floor(x,y);}
+ R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);
+ l.checkpoints.forEach(p=>{R.plate(p.x,p.y,s.checkpoint>=0&&same(l.checkpoints[s.checkpoint],p.x,p.y)?1:0,2);c.strokeStyle='#d6f4b1';c.lineWidth=t*.06;c.beginPath();c.arc((p.x+.5)*t,(p.y+.5)*t,t*.24,.2,Math.PI*1.8);c.stroke();R.chevron(p.x-.2,p.y-.09,'S','#d6f4b1',.25);});
  const back=s.checkpoint<0?l.start:l.checkpoints[s.checkpoint];c.strokeStyle='#f3ce78';c.lineWidth=t*.06;c.strokeRect((back.x+.1)*t,(back.y+.1)*t,t*.8,t*.8);
- l.zones.forEach(z=>{if(!same(z.end,l.goal.x,l.goal.y)&&!l.checkpoints.some(p=>same(p,z.end.x,z.end.y)))R.text(z.end.x,z.end.y,'区切');});
- l.holes.forEach((p,i)=>{if(s.seen>>i&1){c.fillStyle='#11151e';c.beginPath();c.arc((p.x+.5)*t,(p.y+.5)*t,t*.32,0,7);c.fill();R.text(p.x,p.y,'穴');}});
- R.player(R.px,R.py,R.facing,R.now);const sig=signal(l,s);c.fillStyle='#26313d';c.fillRect((R.px-.35)*t,(R.py-.08)*t,t*1.7,t*.31);c.fillStyle=['#d7f5e5','#ffe3a0','#ffaca5'][sig];c.font='bold '+t*.24+'px sans-serif';c.textAlign='center';c.textBaseline='middle';
- c.fillText(['○ 反応なし','△ 弱','！ 強'][sig],(R.px+.5)*t,(R.py+.08)*t,t*1.8);
+ l.zones.forEach((z,i)=>{if(!same(z.end,l.goal.x,l.goal.y)&&!l.checkpoints.some(p=>same(p,z.end.x,z.end.y)))R.lamp(z.end.x,z.end.y,s.done>>i&1,R.now);});
+ l.holes.forEach((p,i)=>{if(s.seen>>i&1)R.hole(p.x,p.y);});R.player(R.px,R.py,R.facing,R.now);
+ // 探知機の3段階。方向も場所も教えず、反応だけをランプの色と数で示す。
+ const sig=signal(l,s),X=(R.px+.025)*t,Y=(R.py-.19)*t;c.fillStyle='#25313e';R.roundRect(X,Y,t*.95,t*.34,t*.08);c.fill();c.strokeStyle='#a6afa6';c.lineWidth=t*.025;c.stroke();
+ for(let i=0;i<3;i++){c.fillStyle=i<=sig?['#8fe6b1','#ffda73','#ff7d6b'][sig]:'#485461';c.beginPath();c.arc(X+t*(.2+i*.275),Y+t*.17,t*.09,0,7);c.fill();}
  }
 };K.register(mod);
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
@@ -8290,10 +8345,13 @@ function waits(l){const full=K.solve(mod,l,{full:true}),M=full.moves,memo=new Ma
  return[...go(initial(l),M)].sort().join('|');}
 // 自分が一度も立てない床は、壁にする
 function lonely(l){const on=new Set(K.solve(mod,l,{full:true}).states.map(s=>s.px+','+s.py));const out=[];for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++)if(l.floors[y][x]&&!l.guards.some(g=>same(g,x,y))&&!on.has(x+','+y))out.push('だれも行けない床 ('+x+','+y+')');return out;}
-const mod={id:'w8-7',world:8,stage:7,title:'回る見張り',kind:'オリジナル',memo:'W8-7 裏通りの見張りの目をよける',view:{mode:'follow'},levels:[{"id":"basic","name":"基本","hint":"見張りの前の赤いマスに入ると、見つかって入口へ戻ります。見張りは2手ごとに右へ回ります。壁にぶつかると、その場で1手待てます。","map":["#########","###G....#","####..#.#","##....#.#","##......#","#..#....#","#.......#","#S#..#..#","#########"],"guards":[{"x":7,"y":6,"dir":"S","rotating":true},{"x":2,"y":3,"dir":"N","rotating":true}]},{"id":"hard","name":"難しく","hint":"見張りの前の赤いマスに入ると、見つかって入口へ戻ります。見張りは2手ごとに右へ回ります。壁にぶつかると、その場で1手待てます。","map":["#########","#.#.G..##","#...#.###","#..#....#","#..#..#.#","#.......#","#..#....#","#...S...#","#########"],"guards":[{"x":2,"y":4,"dir":"S","rotating":true},{"x":4,"y":3,"dir":"N","rotating":true},{"x":5,"y":5,"dir":"S","rotating":true}],"harder":"向きの違う回転式3人を組み合わせます。陰で待ち、次の陰まで渡り終える時の向きも考えます。"}],parse,initial,step,isGoal,key:s=>[s.px,s.py,s.tick].join(','),instances:l=>l.guards.map((_,i)=>({id:'g'+i,label:'見張り'+(i+1)})),tests,invariant,
+const mod={id:'w8-7',world:8,stage:7,title:'回る見張り',kind:'オリジナル',memo:'W8-7 裏通りの見張りの目をよける',view:{mode:'follow'},levels:[{"id":"basic","name":"基本","hint":"見張りの前の光の範囲に入ると、見つかって入口へ戻ります。見張りは2手ごとに右へ回ります。札は回るまでの手数、小さな矢じりは次の向きです。壁にぶつかると、その場で1手待てます。","map":["#########","###G....#","####..#.#","##....#.#","##......#","#..#....#","#.......#","#S#..#..#","#########"],"guards":[{"x":7,"y":6,"dir":"S","rotating":true},{"x":2,"y":3,"dir":"N","rotating":true}]},{"id":"hard","name":"難しく","hint":"見張りの前の光の範囲に入ると、見つかって入口へ戻ります。見張りは2手ごとに右へ回ります。札は回るまでの手数、小さな矢じりは次の向きです。壁にぶつかると、その場で1手待てます。","map":["#########","#.#.G..##","#...#.###","#..#....#","#..#..#.#","#.......#","#..#....#","#...S...#","#########"],"guards":[{"x":2,"y":4,"dir":"S","rotating":true},{"x":4,"y":3,"dir":"N","rotating":true},{"x":5,"y":5,"dir":"S","rotating":true}],"harder":"向きの違う回転式3人を組み合わせます。陰で待ち、次の陰まで渡り終える時の向きも考えます。"}],parse,initial,step,isGoal,key:s=>[s.px,s.py,s.tick].join(','),instances:l=>l.guards.map((_,i)=>({id:'g'+i,label:'見張り'+(i+1)})),tests,invariant,
  checks:{c1:'skip',c1Why:'避ける仕掛けなので無効にすると簡単になる。全視線無効で最短手数が減ることを検査する。',c2:'skip',c2Why:'体を残して各視線だけを消すと待ちか迂回が減ることと、回転停止による判断の変化を検査する。',custom},
  draw(R,l,s){const c=R.ctx,t=R.tile;for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++){if(l.walls[y][x])R.wall(x,y);else if(floor(l,x,y))R.floor(x,y);}R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);
- l.guards.forEach((g,i)=>{c.fillStyle='#ed807845';ray(l,i,s.tick).forEach(p=>c.fillRect(p.x*t+1,p.y*t+1,t-2,t-2));c.fillStyle='#b36a64';c.fillRect((g.x+.1)*t,(g.y+.1)*t,t*.8,t*.8);const arrows={N:'↑',E:'→',S:'↓',W:'←'};R.text(g.x,g.y,arrows[direction(l,i,s.tick)]);c.fillStyle='#fff0cb';c.textAlign='center';c.textBaseline='middle';c.font='bold '+t*.19+'px sans-serif';c.fillText(g.rotating?arrows[direction(l,i,(s.tick+2)%8)]+' あと'+(2-s.tick%2):'固定',(g.x+.5)*t,(g.y+.79)*t,t*.96);});R.player(R.px,R.py,R.facing,R.now);}
+ l.guards.forEach((g,i)=>R.sightCone(g.x,g.y,direction(l,i,s.tick),ray(l,i,s.tick),R.now));
+ l.guards.forEach((g,i)=>{R.person(g.x,g.y,direction(l,i,s.tick),R.now);
+  if(g.rotating)R.chevron(g.x-.27,g.y+.22,direction(l,i,(s.tick+2)%8),'#ffe09a',.4);});
+ R.player(R.px,R.py,R.facing,R.now);l.guards.forEach(g=>{if(g.rotating)R.tag(g.x,g.y,2-s.tick%2);}); }
 };K.register(mod);
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
 
@@ -8354,12 +8412,14 @@ function custom(l,T){const sol=K.solve(mod,l,{full:true});T.assert(sol.deadEnds=
  groups.forEach(g=>{const r=plans({...l,beds:l.beds.filter((_,i)=>!g.includes(i))},press);T.assert(r.moves!==null&&differ(r,base),'永久床にしても手数も押す回数も順番も変わらない通路 ('+l.beds[g[0]].x+','+l.beds[g[0]].y+')');});
  return lonely(l,l.switches);}
 const names=['晴','雨','雪'],colors=['#e1b259','#649ad4','#c1dfeb'];
-const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリジナル',memo:'W8-8 天気を切り替えると通れる床が変わる',view:{mode:'follow'},levels:[{"id":"basic","name":"基本","hint":"晴・雨・雪の箱にぶつかると、天気が変わります。床の○が今の天気と合う道を進もう。","map":["#########","###.G####","###..####","##....###","###....##","##...#.##","###..####","##..S..##","#########"],"switches":[{"x":2,"y":5,"weather":0},{"x":3,"y":6,"weather":1},{"x":3,"y":2,"weather":2}],"beds":[{"x":3,"y":4,"weather":0},{"x":4,"y":5,"weather":1},{"x":4,"y":3,"weather":2}]},{"id":"hard","name":"難しく","hint":"晴・雨・雪の箱にぶつかると、天気が変わります。床の○が今の天気と合う道を進もう。同じ天気の箱が2つあります。","map":["###########","#G.....####","#..#...####","######.####","#.........#","#..S......#","##.###.####","#.......###","#...#...###","###########"],"switches":[{"x":2,"y":4,"weather":2},{"x":5,"y":2,"weather":2},{"x":5,"y":8,"weather":1},{"x":1,"y":7,"weather":0}],"beds":[{"x":3,"y":1,"weather":2},{"x":6,"y":3,"weather":1},{"x":2,"y":6,"weather":2},{"x":6,"y":6,"weather":1},{"x":4,"y":7,"weather":0}],"harder":"雪・晴・雨の順に回りこみ、雨の床を2つ続けて渡ります。雨の間に近くの雪の箱を押すと、雨の床が閉じて大回りになります。"}],parse,initial,step,isGoal,key,instances:l=>l.switches.map((_,i)=>({id:'s'+i,label:'切替器'+(i+1)})),tests,invariant,checks:{custom},
+const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリジナル',memo:'W8-8 天気を切り替えると通れる床が変わる',view:{mode:'follow'},levels:[{"id":"basic","name":"基本","hint":"太陽・雨雲・雪の結晶のボタンにぶつかると、天気が変わります。頭の上と同じ天気の絵がある道を進もう。","map":["#########","###.G####","###..####","##....###","###....##","##...#.##","###..####","##..S..##","#########"],"switches":[{"x":2,"y":5,"weather":0},{"x":3,"y":6,"weather":1},{"x":3,"y":2,"weather":2}],"beds":[{"x":3,"y":4,"weather":0},{"x":4,"y":5,"weather":1},{"x":4,"y":3,"weather":2}]},{"id":"hard","name":"難しく","hint":"太陽・雨雲・雪の結晶のボタンにぶつかると、天気が変わります。頭の上と同じ天気の絵がある道を進もう。同じ天気のボタンが2つあります。","map":["###########","#G.....####","#..#...####","######.####","#.........#","#..S......#","##.###.####","#.......###","#...#...###","###########"],"switches":[{"x":2,"y":4,"weather":2},{"x":5,"y":2,"weather":2},{"x":5,"y":8,"weather":1},{"x":1,"y":7,"weather":0}],"beds":[{"x":3,"y":1,"weather":2},{"x":6,"y":3,"weather":1},{"x":2,"y":6,"weather":2},{"x":6,"y":6,"weather":1},{"x":4,"y":7,"weather":0}],"harder":"雪・晴・雨の順に回りこみ、雨の床を2つ続けて渡ります。雨の間に近くの雪のボタンにぶつかると、雨の床が閉じて大回りになります。"}],parse,initial,step,isGoal,key,instances:l=>l.switches.map((_,i)=>({id:'s'+i,label:'切替器'+(i+1)})),tests,invariant,checks:{custom},
  draw(R,l,s){const c=R.ctx,t=R.tile;for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++){if(l.walls[y][x])R.wall(x,y);else if(floor(l,x,y))R.floor(x,y);}R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);
- l.beds.forEach(p=>{c.fillStyle=colors[p.weather];c.globalAlpha=p.weather===s.weather?.8:.27;c.fillRect(p.x*t+1,p.y*t+1,t-2,t-2);c.globalAlpha=1;const table=names.map((n,i)=>n+(p.weather===i?'○':'×')).join('');c.fillStyle='#26313d';c.font='bold '+(t*.17)+'px sans-serif';c.textAlign='center';c.textBaseline='middle';c.fillText(table,(p.x+.5)*t,(p.y+.27)*t,t*.94);R.text(p.x,p.y,p.weather===s.weather?'道':'×');});
- l.switches.forEach(p=>{c.fillStyle=colors[p.weather];c.fillRect((p.x+.15)*t,(p.y+.15)*t,t*.7,t*.7);R.text(p.x,p.y,names[p.weather]);});
- R.text(l.start.x,l.start.y,names[s.weather]);R.player(R.px,R.py,R.facing,R.now);
- c.fillStyle=colors[s.weather];c.font='bold '+t*.25+'px sans-serif';c.textAlign='center';c.textBaseline='middle';c.fillText('今は'+names[s.weather],(R.px+.5)*t,(R.py+.07)*t,t*1.4);}
+ l.beds.forEach(p=>{const on=p.weather===s.weather;if(on){if(p.weather===0)R.sand(p.x,p.y,R.now,0);else if(p.weather===1){R.water(p.x,p.y,R.now);R.leaf(p.x,p.y,'N',0);}else R.ice(p.x,p.y,R.now);}
+  else {R.hole(p.x,p.y);c.fillStyle='#384451';c.fillRect((p.x+.16)*t,(p.y+.17)*t,t*.68,t*.17);c.fillRect((p.x+.16)*t,(p.y+.68)*t,t*.68,t*.15);}
+  // 閉じた道にも天気の絵を残す。通れる時は床、閉じると途切れた穴。
+  c.fillStyle='#344052';c.beginPath();c.arc((p.x+.5)*t,(p.y+.49)*t,t*.3,0,7);c.fill();R.weatherIcon(p.x,p.y-.01,p.weather,.52);});
+ l.switches.forEach(p=>{R.plate(p.x,p.y,p.weather===s.weather?1:0,[4,0,1][p.weather]);R.weatherIcon(p.x,p.y,p.weather,.64);});R.player(R.px,R.py,R.facing,R.now);
+ c.fillStyle='#2c3543';c.beginPath();c.arc((R.px+.5)*t,(R.py-.1)*t,t*.23,0,7);c.fill();R.weatherIcon(R.px,R.py-.6,s.weather,.42); }
 };K.register(mod);
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
 
@@ -8379,7 +8439,7 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
     return out;
   }
   function reachable(L,solid=()=>false){const q=[L.start],seen=new Set([L.start.x+','+L.start.y]);for(let i=0;i<q.length;i++)for(const [dx,dy] of Object.values(K.DIRS)){const p={x:q[i].x+dx,y:q[i].y+dy},key=p.x+','+p.y;if(floor(L,p.x,p.y)&&!solid(p)&&!seen.has(key)){seen.add(key);q.push(p);}}return q;}
-  function ground(R,L,open=true){for(let y=0;y<L.h;y++)for(let x=0;x<L.w;x++){if(L.walls[y][x])R.wall(x,y);else if(floor(L,x,y))R.floor(x,y);}R.entrance(L.start.x,L.start.y);if(L.goal){if(open)R.goal(L.goal.x,L.goal.y,R.now);else chip(R,L.goal,'#536277','×');}}
+  function ground(R,L,open=true){for(let y=0;y<L.h;y++)for(let x=0;x<L.w;x++){if(L.walls[y][x])R.wall(x,y);else if(floor(L,x,y))R.floor(x,y);}R.entrance(L.start.x,L.start.y);if(L.goal){if(open)R.goal(L.goal.x,L.goal.y,R.now);else {R.goal(L.goal.x,L.goal.y,R.now);R.door(L.goal.x,L.goal.y+.5,'N',0,4);}}}
   function chip(R,p,color,label=''){const c=R.ctx,t=R.tile;c.fillStyle=color;c.fillRect((p.x+.12)*t,(p.y+.12)*t,.76*t,.76*t);if(label)R.text(p.x,p.y,label);}
   function player(R){R.player(R.px,R.py,R.facing,R.now);}
   // 状態の案内は盤面へ重ねず、既存の説明欄の中に置く。
@@ -8438,7 +8498,7 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
     ],
     "id": "basic",
     "name": "基本",
-    "hint": "玉へぶつかると、壁まで転がるよ。○に入れてから上の出口へ。"
+    "hint": "玉へぶつかると、壁まで転がるよ。石の受け皿に入れてから上の出口へ。"
   },
   {
     "map": [
@@ -8452,7 +8512,7 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
     ],
     "id": "hard",
     "name": "難しく",
-    "hint": "玉へぶつかると、壁まで転がるよ。○に入れてから上の出口へ。",
+    "hint": "玉へぶつかると、壁まで転がるよ。石の受け皿に入れてから上の出口へ。",
     "harder": "停止する壁を組み合わせ、玉の向きを変える前に押す側へ回り込む必要を作りました。"
   }
 ]/* LEVELS_END */,tests,
@@ -8473,10 +8533,11 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
     },
     invariant(L,s){if(!floor(L,s.px,s.py)||!floor(L,s.bx,s.by))return '人か玉が床の外';if(s.px===s.bx&&s.py===s.by)return '人と玉が重なる';return null;},
     checks:{custom(L){return eq(L.ball,L.socket)?['初期の玉が受け口にある']:[];}},
-    draw(R,L,s,a){ground(R,L,s.bx===L.socket.x&&s.by===L.socket.y);chip(R,L.socket,'#304c56','○');let bx=s.bx,by=s.by;
+    draw(R,L,s,a){const dock=s.bx===L.socket.x&&s.by===L.socket.y;ground(R,L,dock);R.socket(L.socket.x,L.socket.y,dock);let bx=s.bx,by=s.by;
       if(a?.result.ballPath){const path=[{x:a.from.bx,y:a.from.by},...a.result.ballPath],f=a.t*(path.length-1),i=Math.min(Math.floor(f),path.length-2),u=f-i;bx=path[i].x+(path[i+1].x-path[i].x)*u;by=path[i].y+(path[i+1].y-path[i].y)*u;}
-      const c=R.ctx,t=R.tile;c.fillStyle='#db9250';c.beginPath();c.arc((bx+.5)*t,(by+.5)*t,t*.36,0,Math.PI*2);c.fill();player(R);
+      R.ball(bx,by);player(R);
     }
+
   };K.register(mod);
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
 
@@ -8496,7 +8557,7 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
     return out;
   }
   function reachable(L,solid=()=>false){const q=[L.start],seen=new Set([L.start.x+','+L.start.y]);for(let i=0;i<q.length;i++)for(const [dx,dy] of Object.values(K.DIRS)){const p={x:q[i].x+dx,y:q[i].y+dy},key=p.x+','+p.y;if(floor(L,p.x,p.y)&&!solid(p)&&!seen.has(key)){seen.add(key);q.push(p);}}return q;}
-  function ground(R,L,open=true){for(let y=0;y<L.h;y++)for(let x=0;x<L.w;x++){if(L.walls[y][x])R.wall(x,y);else if(floor(L,x,y))R.floor(x,y);}R.entrance(L.start.x,L.start.y);if(L.goal){if(open)R.goal(L.goal.x,L.goal.y,R.now);else chip(R,L.goal,'#536277','×');}}
+  function ground(R,L,open=true){for(let y=0;y<L.h;y++)for(let x=0;x<L.w;x++){if(L.walls[y][x])R.wall(x,y);else if(floor(L,x,y))R.floor(x,y);}R.entrance(L.start.x,L.start.y);if(L.goal){if(open)R.goal(L.goal.x,L.goal.y,R.now);else {R.goal(L.goal.x,L.goal.y,R.now);R.door(L.goal.x,L.goal.y+.5,'N',0,4);}}}
   function chip(R,p,color,label=''){const c=R.ctx,t=R.tile;c.fillStyle=color;c.fillRect((p.x+.12)*t,(p.y+.12)*t,.76*t,.76*t);if(label)R.text(p.x,p.y,label);}
   function player(R){R.player(R.px,R.py,R.facing,R.now);}
   // 状態の案内は盤面へ重ねず、既存の説明欄の中に置く。
@@ -8548,7 +8609,7 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
     ],
     "id": "basic",
     "name": "基本",
-    "hint": "葉がゆれる物陰へぶつかって探そう。全員を見つけたら入口へ戻ろう。"
+    "hint": "茂みの物陰へぶつかって探そう。全員を見つけたら入口へ戻ろう。"
   },
   {
     "map": [
@@ -8561,7 +8622,7 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
     ],
     "id": "hard",
     "name": "難しく",
-    "hint": "葉がゆれる物陰へぶつかって探そう。全員を見つけたら入口へ戻ろう。",
+    "hint": "茂みの物陰へぶつかって探そう。全員を見つけたら入口へ戻ろう。",
     "harder": "壁の両側の物陰へ回り込み、最後に入口のそばの1体を探す短い回り方を考えます。"
   }
 ]/* LEVELS_END */,tests,
@@ -8574,12 +8635,13 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
       return {state:{...s,px:p.x,py:p.y},used:[]};},
     invariant(L,s){if(!floor(L,s.px,s.py)||char(L,s.px,s.py)==='D'||L.hidden.some((p,i)=>!bit(s.mask,i)&&eq(p,pt(s))))return '通れない所に人がいる';if(s.mask<0||s.mask>all(L.hidden.length))return '発見数が不正';return null;},
     checks:{custom(L){const q=reachable(L,p=>char(L,p.x,p.y)==='D'),errors=[];for(const h of L.hidden)if(!q.some(p=>Math.abs(p.x-h.x)+Math.abs(p.y-h.y)===1))errors.push('接近できない対象');return errors;}},
-    draw(R,L,s){ground(R,L,s.mask===all(L.hidden.length));L.hidden.forEach((p,i)=>{if(!bit(s.mask,i))chip(R,p,'#46784b','〃');});(L.marks.D||[]).forEach(p=>chip(R,p,'#727876','□'));
-      // 追従者は人の足元の後ろへ小さく描く。通路や壁の外へ列を伸ばさない。
+    draw(R,L,s){ground(R,{...L,goal:null});if(s.mask===all(L.hidden.length))R.goal(L.start.x,L.start.y,R.now);L.hidden.forEach((p,i)=>{if(!bit(s.mask,i))R.bush(p.x,p.y);});(L.marks.D||[]).forEach(p=>R.rock(p.x,p.y));
+      // 見つけた子だけを足元にまとめ、通路の外へ列を伸ばさない。
       const count=s.mask.toString(2).replace(/0/g,'').length,[dx,dy]=K.DIRS[R.facing],c=R.ctx,t=R.tile;
       player(R);c.fillStyle='#86b96f';
       for(let i=0;i<count;i++){const off=(i-(count-1)/2)*.12;c.beginPath();c.arc((R.px+.5-dx*.27-dy*off)*t,(R.py+.5-dy*.27+dx*off)*t,.045*t,0,Math.PI*2);c.fill();}
       readout(mod.id,count+' / '+L.hidden.length+' 発見　全部見つけたら入口へ');}
+
   };K.register(mod);
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
 
@@ -8599,7 +8661,7 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
     return out;
   }
   function reachable(L,solid=()=>false){const q=[L.start],seen=new Set([L.start.x+','+L.start.y]);for(let i=0;i<q.length;i++)for(const [dx,dy] of Object.values(K.DIRS)){const p={x:q[i].x+dx,y:q[i].y+dy},key=p.x+','+p.y;if(floor(L,p.x,p.y)&&!solid(p)&&!seen.has(key)){seen.add(key);q.push(p);}}return q;}
-  function ground(R,L,open=true){for(let y=0;y<L.h;y++)for(let x=0;x<L.w;x++){if(L.walls[y][x])R.wall(x,y);else if(floor(L,x,y))R.floor(x,y);}R.entrance(L.start.x,L.start.y);if(L.goal){if(open)R.goal(L.goal.x,L.goal.y,R.now);else chip(R,L.goal,'#536277','×');}}
+  function ground(R,L,open=true){for(let y=0;y<L.h;y++)for(let x=0;x<L.w;x++){if(L.walls[y][x])R.wall(x,y);else if(floor(L,x,y))R.floor(x,y);}R.entrance(L.start.x,L.start.y);if(L.goal){if(open)R.goal(L.goal.x,L.goal.y,R.now);else {R.goal(L.goal.x,L.goal.y,R.now);R.door(L.goal.x,L.goal.y+.5,'N',0,4);}}}
   function chip(R,p,color,label=''){const c=R.ctx,t=R.tile;c.fillStyle=color;c.fillRect((p.x+.12)*t,(p.y+.12)*t,.76*t,.76*t);if(label)R.text(p.x,p.y,label);}
   function player(R){R.player(R.px,R.py,R.facing,R.now);}
   // 状態の案内は盤面へ重ねず、既存の説明欄の中に置く。
@@ -8615,6 +8677,16 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
     el.appendChild(document.createTextNode(text));
   }
 
+  // 花・テント・丸太を、盤面と切り取りで同じ向きに描く。
+  function scenery(c,x,y,t,ch){
+    c.save();c.translate(x,y);c.scale(t,t);c.lineWidth=.045;c.lineJoin='round';
+    if(ch==='a'){c.fillStyle='#547747';c.beginPath();c.ellipse(.5,.68,.3,.13,-.3,0,Math.PI*2);c.fill();c.strokeStyle='#6d4936';
+      for(let i=0;i<5;i++){const a=i*Math.PI*2/5;c.fillStyle='#f1b34e';c.beginPath();c.ellipse(.5+Math.cos(a)*.17,.42+Math.sin(a)*.17,.13,.11,a,0,Math.PI*2);c.fill();c.stroke();}
+      c.fillStyle='#83583c';c.beginPath();c.arc(.5,.42,.1,0,Math.PI*2);c.fill();}
+    if(ch==='b'){c.strokeStyle='#664331';c.fillStyle='#cc8355';c.beginPath();c.moveTo(.15,.76);c.lineTo(.51,.19);c.lineTo(.87,.76);c.closePath();c.fill();c.stroke();c.fillStyle='#f1c386';c.beginPath();c.moveTo(.51,.19);c.lineTo(.51,.76);c.lineTo(.87,.76);c.fill();c.fillStyle='#513c30';c.beginPath();c.moveTo(.51,.42);c.lineTo(.32,.76);c.lineTo(.62,.76);c.closePath();c.fill();}
+    if(ch==='c'){for(const y of [.32,.66]){c.strokeStyle='#60472f';c.fillStyle='#aa7850';c.beginPath();c.moveTo(.24,y-.1);c.lineTo(.75,y-.1);c.quadraticCurveTo(.9,y,.75,y+.1);c.lineTo(.24,y+.1);c.closePath();c.fill();c.stroke();c.fillStyle='#dfbc83';c.beginPath();c.ellipse(.24,y,.09,.1,0,0,Math.PI*2);c.fill();c.stroke();}}
+    c.restore();
+  }
   function tests(T){
     const D={map:['#########','#..G....#','#.a..b..#','#...#...#','#..c....#','#S......#','#########'],centers:[{x:2,y:2},{x:5,y:2},{x:3,y:4}]};
     const L=mod.parse(D),s=(px,py,q=0)=>({px,py,q});
@@ -8684,7 +8756,7 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
     ],
     "id": "basic",
     "name": "基本",
-    "hint": "切り取りの赤い枠と同じ中心の床へ行こう。上が北で、3問できると出口が開くよ。"
+    "hint": "切り取りの赤い枠と同じ中心の床へ行こう。上が北で、3問できると出口が開くよ。テント・丸太・花の絵の上にも乗れるよ。"
   },
   {
     "map": [
@@ -8712,7 +8784,7 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
     ],
     "id": "hard",
     "name": "難しく",
-    "hint": "切り取りの赤い枠と同じ中心の床へ行こう。上が北で、3問できると出口が開くよ。",
+    "hint": "切り取りの赤い枠と同じ中心の床へ行こう。上が北で、3問できると出口が開くよ。テント・丸太・花の絵の上にも乗れるよ。",
     "harder": "左右が似た景色を壁と模様の位置で見分けます。3種類の形と向きを組み合わせて比べます。"
   }
 ]/* LEVELS_END */,tests,
@@ -8726,16 +8798,12 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
     step(L,s,d,c){const p=dest(s,d);if(!p||!floor(L,p.x,p.y)||eq(p,L.goal)&&s.q<3)return null;const answered=s.q<3&&eq(p,L.centers[s.q])&&!blocked(c,'q'+s.q);return {state:{px:p.x,py:p.y,q:s.q+Number(answered)},used:answered?['q'+s.q]:[],msg:answered?'合っているよ！':undefined};},
     invariant(L,s){return !floor(L,s.px,s.py)||!Number.isInteger(s.q)||s.q<0||s.q>3?'位置か問題番号が不正':null;},
     checks:{custom(L){return reachable(L).length<2?['切り取り無しでも候補が1つしかない']:[];}},
-    draw(R,L,s){ground(R,L,s.q===3);for(let y=0;y<L.h;y++)for(let x=0;x<L.w;x++)if(/[abc]/.test(char(L,x,y)||'!'))chip(R,{x,y},{a:'#46848a',b:'#be794e',c:'#8072ad'}[char(L,x,y)],{a:'＋',b:'△',c:'＝'}[char(L,x,y)]);player(R);
+    draw(R,L,s){ground(R,L,s.q===3);for(let y=0;y<L.h;y++)for(let x=0;x<L.w;x++)if(/[abc]/.test(char(L,x,y)||'!'))scenery(R.ctx,x*R.tile,y*R.tile,R.tile,char(L,x,y));player(R);
       readout(mod.id+'|'+s.q+'|'+s.px+','+s.py,s.q<3?'赤い枠の中心と同じ場所へ。向きは上が北。':'出口が開いたよ。',c=>{const tile=12,ox=3,oy=4,p=L.centers[Math.min(2,s.q)],crop=mod.crop(L,p);c.fillStyle='#15202b';c.fillRect(0,0,290,92);
         const cell=(x,y,t,ch)=>{
           if(ch===' ')return;
-          c.fillStyle=ch==='#'?'#526077':ch==='a'?'#46848a':ch==='b'?'#be794e':ch==='c'?'#8072ad':'#e9dcbd';c.fillRect(x,y,t-1,t-1);
-          c.strokeStyle='#182d35';c.lineWidth=Math.max(1,t*.09);c.beginPath();
-          if(ch==='a'){c.moveTo(x+t*.2,y+t*.5);c.lineTo(x+t*.8,y+t*.5);c.moveTo(x+t*.5,y+t*.2);c.lineTo(x+t*.5,y+t*.8);}
-          if(ch==='b'){c.moveTo(x+t*.5,y+t*.2);c.lineTo(x+t*.8,y+t*.8);c.lineTo(x+t*.2,y+t*.8);c.closePath();}
-          if(ch==='c')for(const dy of [.36,.64]){c.moveTo(x+t*.2,y+t*dy);c.lineTo(x+t*.8,y+t*dy);}
-          c.stroke();
+          c.fillStyle=ch==='#'?'#414961':'#d8ccb0';c.fillRect(x,y,t-1,t-1);
+          if(ch==='#'){c.strokeStyle='#69718a';c.lineWidth=1;c.strokeRect(x+1,y+1,t-3,t-3);}else scenery(c,x,y,t,ch);
         };
         for(let y=0;y<L.h;y++)for(let x=0;x<L.w;x++)cell(ox+x*tile,oy+y*tile,tile,char(L,x,y));
         c.strokeStyle='#dc5145';c.lineWidth=2;c.strokeRect(ox+s.px*tile+1,oy+s.py*tile+1,tile-3,tile-3);
@@ -8743,6 +8811,7 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
         if(s.q<3){for(let i=0;i<9;i++)cell(143+(i%3)*21,23+Math.floor(i/3)*21,21,crop[i]);c.strokeStyle='#dc5145';c.strokeRect(164,44,19,19);}
       });
     }
+
   };K.register(mod);
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
 
@@ -8895,7 +8964,7 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
     return out;
   }
   function reachable(L,solid=()=>false){const q=[L.start],seen=new Set([L.start.x+','+L.start.y]);for(let i=0;i<q.length;i++)for(const [dx,dy] of Object.values(K.DIRS)){const p={x:q[i].x+dx,y:q[i].y+dy},key=p.x+','+p.y;if(floor(L,p.x,p.y)&&!solid(p)&&!seen.has(key)){seen.add(key);q.push(p);}}return q;}
-  function ground(R,L,open=true){for(let y=0;y<L.h;y++)for(let x=0;x<L.w;x++){if(L.walls[y][x])R.wall(x,y);else if(floor(L,x,y))R.floor(x,y);}R.entrance(L.start.x,L.start.y);if(L.goal){if(open)R.goal(L.goal.x,L.goal.y,R.now);else chip(R,L.goal,'#536277','×');}}
+  function ground(R,L,open=true){for(let y=0;y<L.h;y++)for(let x=0;x<L.w;x++){if(L.walls[y][x])R.wall(x,y);else if(floor(L,x,y))R.floor(x,y);}R.entrance(L.start.x,L.start.y);if(L.goal){if(open)R.goal(L.goal.x,L.goal.y,R.now);else {R.goal(L.goal.x,L.goal.y,R.now);R.door(L.goal.x,L.goal.y+.5,'N',0,4);}}}
   function chip(R,p,color,label=''){const c=R.ctx,t=R.tile;c.fillStyle=color;c.fillRect((p.x+.12)*t,(p.y+.12)*t,.76*t,.76*t);if(label)R.text(p.x,p.y,label);}
   function player(R){R.player(R.px,R.py,R.facing,R.now);}
   // 状態の案内は盤面へ重ねず、既存の説明欄の中に置く。
@@ -8946,7 +9015,7 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
     ],
     "id": "basic",
     "name": "基本",
-    "hint": "A・B・Cの札へぶつかると、手がかりを読めるよ。3つの窓を回して「答」へぶつかろう。",
+    "hint": "飾りの付いた3枚の札へぶつかると、手がかりを読めるよ。3つの窓を回して丸いスイッチへぶつかろう。",
     "clues": [
       "distinct",
       "less",
@@ -8970,7 +9039,7 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
     "nums": [1, 2, 3],
     "id": "hard",
     "name": "難しく",
-    "hint": "A・B・Cの札へぶつかると、手がかりを読めるよ。3つの窓を回して「答」へぶつかろう。",
+    "hint": "飾りの付いた3枚の札へぶつかると、手がかりを読めるよ。3つの窓を回して丸いスイッチへぶつかろう。",
     "harder": "3枚の大小と足し算の情報を組み合わせ、答えを1通りに絞ります。"
   }
 ]/* LEVELS_END */,tests,
@@ -8993,10 +9062,12 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
     checks:{custom(L){const errors=[],q=reachable(L,p=>eq(p,L.goal)||[...L.notes,...L.windows,L.submit].some(x=>eq(x,p)));
       for(const p of [...L.notes,...L.windows,L.submit])if(!q.some(x=>Math.abs(x.x-p.x)+Math.abs(x.y-p.y)===1))errors.push('読めない札・操作できない窓');
       if(mod.candidates(L).length!==1)errors.push('情報を合わせても一意でない');for(let i=0;i<3;i++)if(mod.candidates(L,i).length<2)errors.push('要らない手がかり '+(i+1));return errors;}},
-    draw(R,L,s){ground(R,L,s.open);L.notes.forEach((p,i)=>chip(R,p,bit(s.mask,i)?'#587954':'#567b93','ABC'[i]));L.windows.forEach((p,i)=>{
-        chip(R,p,'#8f6350',String(s.nums[i]));const c=R.ctx,t=R.tile;c.fillStyle='#f3ead7';c.font=t*.18+'px sans-serif';c.textAlign='center';c.fillText(['左','中','右'][i],(p.x+.5)*t,(p.y+.29)*t);
-      });chip(R,L.submit,'#675b90','答');player(R);
-      readout(mod.id,'窓：'+s.nums.join('・')+'\n'+L.clues.map((n,i)=>'ABC'[i]+'：'+(bit(s.mask,i)?mod.clueText(n):'まだ読んでいない')).join('\n'),c=>{
+    draw(R,L,s){ground(R,L,s.open);
+      // 札の見分けは小さな封の飾り。対応するA・B・Cは説明欄にも残す。窓の右上の札は、手がかりの文と同じ「左・中・右」
+      L.notes.forEach((p,i)=>{R.signboard(p.x,p.y,false,bit(s.mask,i));R.routeBadge(p.x,p.y+.22,i,.23);});
+      L.windows.forEach((p,i)=>R.numberWindow(p.x,p.y,s.nums[i],['左','中','右'][i]));
+      R.switchButton(L.submit.x,L.submit.y,!s.open,R.now);player(R);
+      readout(mod.id,'手がかり：青ひし形A・桃四角B・緑三角C\n窓：'+s.nums.join('・')+'\n'+L.clues.map((n,i)=>'ABC'[i]+'：'+(bit(s.mask,i)?mod.clueText(n):'まだ読んでいない')).join('\n'),c=>{
         c.fillStyle='#f3ead7';c.font='12px sans-serif';c.textAlign='center';
         for(let i=0;i<3;i++){const x=46+i*66;c.fillText(['左','中','右'][i],x+17,12);c.strokeStyle='#ba9567';c.strokeRect(x,17,34,23);c.fillText(String(s.nums[i]),x+17,33);}
         if(L.clues.some((n,i)=>n==='less'&&bit(s.mask,i)))c.fillText('＜',96,33);
@@ -9021,7 +9092,7 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
     return out;
   }
   function reachable(L,solid=()=>false){const q=[L.start],seen=new Set([L.start.x+','+L.start.y]);for(let i=0;i<q.length;i++)for(const [dx,dy] of Object.values(K.DIRS)){const p={x:q[i].x+dx,y:q[i].y+dy},key=p.x+','+p.y;if(floor(L,p.x,p.y)&&!solid(p)&&!seen.has(key)){seen.add(key);q.push(p);}}return q;}
-  function ground(R,L,open=true){for(let y=0;y<L.h;y++)for(let x=0;x<L.w;x++){if(L.walls[y][x])R.wall(x,y);else if(floor(L,x,y))R.floor(x,y);}R.entrance(L.start.x,L.start.y);if(L.goal){if(open)R.goal(L.goal.x,L.goal.y,R.now);else chip(R,L.goal,'#536277','×');}}
+  function ground(R,L,open=true){for(let y=0;y<L.h;y++)for(let x=0;x<L.w;x++){if(L.walls[y][x])R.wall(x,y);else if(floor(L,x,y))R.floor(x,y);}R.entrance(L.start.x,L.start.y);if(L.goal){if(open)R.goal(L.goal.x,L.goal.y,R.now);else {R.goal(L.goal.x,L.goal.y,R.now);R.door(L.goal.x,L.goal.y+.5,'N',0,4);}}}
   function chip(R,p,color,label=''){const c=R.ctx,t=R.tile;c.fillStyle=color;c.fillRect((p.x+.12)*t,(p.y+.12)*t,.76*t,.76*t);if(label)R.text(p.x,p.y,label);}
   function player(R){R.player(R.px,R.py,R.facing,R.now);}
   // 状態の案内は盤面へ重ねず、既存の説明欄の中に置く。
@@ -9090,7 +9161,7 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
     ],
     "id": "basic",
     "name": "基本",
-    "hint": "影を数字の印にのせて同じ数字の扉へ進もう。影は1歩前の床についてきて、引き返すか壁や閉じた扉にぶつかると入口へ戻るよ。"
+    "hint": "影を床のボタンにのせて同じ飾りの扉へ進もう。影は1歩前の床についてきて、引き返すか壁や閉じた扉にぶつかると入口へ戻るよ。"
   },
   {
     "map": [
@@ -9128,8 +9199,8 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
     ],
     "id": "hard",
     "name": "難しく",
-    "hint": "影を数字の印にのせて同じ数字の扉へ進もう。影は1歩前の床についてきて、引き返すか壁や閉じた扉にぶつかると入口へ戻るよ。",
-    "harder": "入口から扉へ直進できず、輪を回ってから横向きの印と扉を通ります。次は上向きの印と扉を、影が印にいる向きから通ります。"
+    "hint": "影を床のボタンにのせて同じ飾りの扉へ進もう。影は1歩前の床についてきて、引き返すか壁や閉じた扉にぶつかると入口へ戻るよ。",
+    "harder": "入口から扉へ直進できず、輪を回ってから横向きのボタンと扉を通ります。次は上向きのボタンと扉を、影がボタンにいる向きから通ります。"
   }
 ]/* LEVELS_END */,tests,
     parse(d){const L=base(d);L.goal=one(L,'G');L.pairs=d.pairs||[];const used=[];for(const p of L.pairs)for(const q of [p.plate,p.door]){if(!floor(L,q.x,q.y)||used.some(x=>eq(x,q))||eq(q,L.start)||eq(q,L.goal))throw Error('印と扉の置き方が不正');used.push(q);}return L;},
@@ -9155,12 +9226,15 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
         else if(straight.found)errors.push('輪を回らずにクリアできる');
       }
       return errors;}},
-    draw(R,L,s){ground(R,L);L.pairs.forEach((g,i)=>{
-      const c=R.ctx,t=R.tile,p=g.plate;c.strokeStyle='#8d68b5';c.lineWidth=Math.max(2,t*.06);c.beginPath();
-      c.moveTo((p.x+.5)*t,(p.y+.08)*t);c.lineTo((p.x+.92)*t,(p.y+.5)*t);c.lineTo((p.x+.5)*t,(p.y+.92)*t);c.lineTo((p.x+.08)*t,(p.y+.5)*t);c.closePath();c.stroke();
-      c.fillStyle='#4b3265';c.font=t*.32+'px sans-serif';c.textAlign='center';c.fillText(String(i+1),(p.x+.5)*t,(p.y+.6)*t);
-      chip(R,g.door,mod.doorOpen(L,s,i)?'#6a9a83':'#5d4f78',mod.doorOpen(L,s,i)?'開':String(i+1));
-    });if(s.sx!==null)chip(R,{x:s.sx,y:s.sy},'#7956a7','影');player(R);}
+    draw(R,L,s,a){ground(R,L);L.pairs.forEach((g,i)=>{
+      const pressed=g.plate.x===s.sx&&g.plate.y===s.sy;R.plate(g.plate.x,g.plate.y,pressed?1:0,i);R.routeBadge(g.plate.x-.24,g.plate.y-.24,i,.27);
+      // 通路が左右（東西）向きの扉は、マスの真ん中に縦に立つ扉で描く（上下向きの扉だと、下半分が開いて見える）
+      const ew=floor(L,g.door.x-1,g.door.y)||floor(L,g.door.x+1,g.door.y),ns=floor(L,g.door.x,g.door.y-1)||floor(L,g.door.x,g.door.y+1);
+      if(ew&&!ns)R.door(g.door.x-.5,g.door.y,'E',mod.doorOpen(L,s,i)?1:0,i);else R.door(g.door.x,g.door.y+.5,'N',mod.doorOpen(L,s,i)?1:0,i);R.routeBadge(g.door.x-.27,g.door.y-.27,i,.25);
+    });
+      if(s.sx!==null){const f=a?.from,u=a?.t??1,sx=f?.sx??s.sx,sy=f?.sy??s.sy;R.shadow(sx+(s.sx-sx)*u,sy+(s.sy-sy)*u,R.facing,R.now);}player(R);
+    }
+
   };K.register(mod);
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
 
@@ -9180,7 +9254,7 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
     return out;
   }
   function reachable(L,solid=()=>false){const q=[L.start],seen=new Set([L.start.x+','+L.start.y]);for(let i=0;i<q.length;i++)for(const [dx,dy] of Object.values(K.DIRS)){const p={x:q[i].x+dx,y:q[i].y+dy},key=p.x+','+p.y;if(floor(L,p.x,p.y)&&!solid(p)&&!seen.has(key)){seen.add(key);q.push(p);}}return q;}
-  function ground(R,L,open=true){for(let y=0;y<L.h;y++)for(let x=0;x<L.w;x++){if(L.walls[y][x])R.wall(x,y);else if(floor(L,x,y))R.floor(x,y);}R.entrance(L.start.x,L.start.y);if(L.goal){if(open)R.goal(L.goal.x,L.goal.y,R.now);else chip(R,L.goal,'#536277','×');}}
+  function ground(R,L,open=true){for(let y=0;y<L.h;y++)for(let x=0;x<L.w;x++){if(L.walls[y][x])R.wall(x,y);else if(floor(L,x,y))R.floor(x,y);}R.entrance(L.start.x,L.start.y);if(L.goal){if(open)R.goal(L.goal.x,L.goal.y,R.now);else {R.goal(L.goal.x,L.goal.y,R.now);R.door(L.goal.x,L.goal.y+.5,'N',0,4);}}}
   function chip(R,p,color,label=''){const c=R.ctx,t=R.tile;c.fillStyle=color;c.fillRect((p.x+.12)*t,(p.y+.12)*t,.76*t,.76*t);if(label)R.text(p.x,p.y,label);}
   function player(R){R.player(R.px,R.py,R.facing,R.now);}
   // 状態の案内は盤面へ重ねず、既存の説明欄の中に置く。
@@ -9251,7 +9325,7 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
     ],
     "id": "basic",
     "name": "基本",
-    "hint": "自分が歩くと、箱も同じ向きへ動くよ。壁で箱を止め、上の○を全部同時にうめよう。"
+    "hint": "自分が歩くと、箱も同じ向きへ動くよ。壁で箱を止め、石の受け皿を全部同時にうめよう。"
   },
   {
     "map": [
@@ -9292,7 +9366,7 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
     ],
     "id": "hard",
     "name": "難しく",
-    "hint": "自分が歩くと、箱も同じ向きへ動くよ。壁で箱を止め、上の○を全部同時にうめよう。",
+    "hint": "自分が歩くと、箱も同じ向きへ動くよ。壁で箱を止め、石の受け皿を全部同時にうめよう。",
     "harder": "壁で止める向きを縦と横に分け、先に合わせた箱も動かし直して3個をそろえます。"
   }
 ]/* LEVELS_END */,tests,
@@ -9305,7 +9379,9 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
       return {state:{px:p.x,py:p.y,boxes},used};},
     invariant(L,s){return !floor(L,s.px,s.py)||s.boxes.length!==L.boxes.length||s.boxes.some(p=>!floor(L,p.x,p.y)||eq(p,pt(s)))||new Set(s.boxes.map(p=>p.x+','+p.y)).size!==s.boxes.length?'人か箱が重なる・床の外':null;},
     checks:{custom(L){const sol=K.solve(mod,L),errors=[];if(sol.found){let s=mod.initial(L);const offsets=new Set([s.boxes.map(p=>[p.x-s.boxes[0].x,p.y-s.boxes[0].y].join(',')).join('|')]);for(const d of sol.path){s=mod.step(L,s,d).state;offsets.add(s.boxes.map(p=>[p.x-s.boxes[0].x,p.y-s.boxes[0].y].join(',')).join('|'));}if(offsets.size<2)errors.push('箱の相対位置を変える必要がない');}return errors;}},
-    draw(R,L,s){ground(R,L);L.targets.forEach(p=>chip(R,p,'#52847e','○'));s.boxes.forEach((p,i)=>chip(R,p,L.targets.some(q=>eq(p,q))?'#57956c':'#b97b43',String(i+1)));player(R);readout(mod.id,'全部の ○ に箱を同時にのせよう。箱は壁で止まるよ。');}
+    draw(R,L,s,a){ground(R,L);L.targets.forEach(p=>R.socket(p.x,p.y,s.boxes.some(b=>eq(b,p))));
+      s.boxes.forEach((p,i)=>{const f=a?.from.boxes[i]||p,u=a?.t??1;R.crate(f.x+(p.x-f.x)*u,f.y+(p.y-f.y)*u);});player(R);readout(mod.id,'全部の石の受け皿に箱を同時にのせよう。箱は壁で止まるよ。');}
+
   };K.register(mod);
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
 
@@ -9325,7 +9401,7 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
     return out;
   }
   function reachable(L,solid=()=>false){const q=[L.start],seen=new Set([L.start.x+','+L.start.y]);for(let i=0;i<q.length;i++)for(const [dx,dy] of Object.values(K.DIRS)){const p={x:q[i].x+dx,y:q[i].y+dy},key=p.x+','+p.y;if(floor(L,p.x,p.y)&&!solid(p)&&!seen.has(key)){seen.add(key);q.push(p);}}return q;}
-  function ground(R,L,open=true){for(let y=0;y<L.h;y++)for(let x=0;x<L.w;x++){if(L.walls[y][x])R.wall(x,y);else if(floor(L,x,y))R.floor(x,y);}R.entrance(L.start.x,L.start.y);if(L.goal){if(open)R.goal(L.goal.x,L.goal.y,R.now);else chip(R,L.goal,'#536277','×');}}
+  function ground(R,L,open=true){for(let y=0;y<L.h;y++)for(let x=0;x<L.w;x++){if(L.walls[y][x])R.wall(x,y);else if(floor(L,x,y))R.floor(x,y);}R.entrance(L.start.x,L.start.y);if(L.goal){if(open)R.goal(L.goal.x,L.goal.y,R.now);else {R.goal(L.goal.x,L.goal.y,R.now);R.door(L.goal.x,L.goal.y+.5,'N',0,4);}}}
   function chip(R,p,color,label=''){const c=R.ctx,t=R.tile;c.fillStyle=color;c.fillRect((p.x+.12)*t,(p.y+.12)*t,.76*t,.76*t);if(label)R.text(p.x,p.y,label);}
   function player(R){R.player(R.px,R.py,R.facing,R.now);}
   // 状態の案内は盤面へ重ねず、既存の説明欄の中に置く。
@@ -9455,8 +9531,12 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
       // 雪を床にした時の最短の道を、すべる雪でなぞってもクリアでき、手数も同じなら、雪が道に効いていない（道の文字ではなく手数とクリアできるかでくらべる）
       if(sol.found&&walk.found&&sol.moves===walk.moves){let s=mod.initial(L),ok=true;for(const d of walk.path){const r=mod.step(L,s,d);if(!r){ok=false;break;}s=r.state;}if(ok&&mod.isGoal(L,s))errors.push('雪を床にしても同じ手数で同じ道が通る');}
       return errors;}},
-    draw(R,L,s){ground(R,L,s.mask===all(L.gates.length));L.snow.forEach(g=>g.forEach(p=>chip(R,p,'#b8d7e7','·')));(L.marks.X||[]).forEach(p=>chip(R,p,'#15232d','穴'));
-      const t=R.tile,c=R.ctx;L.gates.forEach((g,i)=>{const [dx,dy]=K.DIRS[g.dir],color=bit(s.mask,i)?'#4e9963':'#d4634f';for(const side of [-1,1]){const x=g.x+.5+dy*.43*side,y=g.y+.5-dx*.43*side;c.fillStyle=color;c.fillRect((x-.035)*t,(y-.2)*t,.07*t,.4*t);c.beginPath();c.moveTo(x*t,(y-.2)*t);c.lineTo((x+.18*side)*t,(y-.09)*t);c.lineTo(x*t,y*t);c.fill();}R.text(g.x,g.y,{N:'↑',E:'→',S:'↓',W:'←'}[g.dir]);});player(R);readout(mod.id,s.mask.toString(2).replace(/0/g,'').length+' / '+L.gates.length+' 旗門　矢印の向きにくぐろう');}
+    draw(R,L,s){
+      for(let y=0;y<L.h;y++)for(let x=0;x<L.w;x++){if(L.walls[y][x])R.wall(x,y);else if(floor(L,x,y)){if(char(L,x,y)==='i')R.snow(x,y);else R.floor(x,y);}}
+      R.entrance(L.start.x,L.start.y);R.goal(L.goal.x,L.goal.y,R.now);if(s.mask!==all(L.gates.length))R.door(L.goal.x,L.goal.y+.5,'N',0,4);
+      (L.marks.X||[]).forEach(p=>R.hole(p.x,p.y));L.gates.forEach((g,i)=>R.flagGate(g.x,g.y,g.dir,bit(s.mask,i)));player(R);
+      readout(mod.id,s.mask.toString(2).replace(/0/g,'').length+' / '+L.gates.length+' 旗門　矢印の向きにくぐろう');}
+
   };K.register(mod);
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
 </script>
@@ -11030,6 +11110,60 @@ window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/bas
     g.restore();
   }
   function drawSnowball(x, y) { blit('snowball', x, y, paintSnowball); }
+  // 大玉と受け皿。動かない部分はマスの大きさごとに写す。
+  function drawBall(x,y) {
+    blit('ball',x,y,(g,t)=>{g.save();g.scale(t,t);g.lineWidth=.035;g.strokeStyle='#59452e';
+      g.fillStyle='rgba(25,20,15,.3)';oval(g,.53,.83,.37,.1);g.fill();
+      g.fillStyle='#aa7846';oval(g,.5,.47,.37,.37);g.fill();g.stroke();
+      g.fillStyle='#d9b479';oval(g,.44,.4,.29,.29);g.fill();
+      g.strokeStyle='#8b653d';g.lineWidth=.065;g.beginPath();g.moveTo(.18,.42);g.bezierCurveTo(.38,.54,.64,.61,.82,.51);g.stroke();
+      g.fillStyle='#f4d9a0';oval(g,.35,.27,.1,.055);g.fill();g.restore();});
+  }
+  function drawSocket(x,y,on) {
+    blit('socket'+!!on,x,y,(g,t)=>{g.save();g.scale(t,t);g.lineWidth=.045;g.strokeStyle='#857959';
+      g.fillStyle='#ada084';oval(g,.5,.53,.43,.39);g.fill();g.stroke();
+      g.fillStyle=on?'#4b8169':'#293c40';oval(g,.5,.52,.32,.29);g.fill();
+      g.strokeStyle=on?'#8cf0b4':'#657773';g.lineWidth=.035;g.stroke();
+      for(const a of [0,Math.PI/2,Math.PI,Math.PI*1.5]){g.fillStyle=on?'#9ce5ad':'#d5b974';oval(g,.5+Math.cos(a)*.37,.53+Math.sin(a)*.33,.035,.035);g.fill();}g.restore();});
+  }
+  // 探す物陰。中身の姿や人数は描かない。
+  function drawBush(x,y) {
+    blit('bush',x,y,(g,t)=>{g.save();g.scale(t,t);g.lineWidth=.035;g.strokeStyle='#34513a';
+      g.fillStyle='rgba(20,35,20,.3)';oval(g,.52,.82,.4,.1);g.fill();
+      for(const [x,y,r] of [[.25,.58,.2],[.72,.58,.21],[.5,.66,.27],[.5,.35,.27]]){g.fillStyle=y<.5?'#8aaf59':'#5b853e';oval(g,x,y,r,r*.85);g.fill();g.stroke();}
+      g.strokeStyle='#c2d68b';g.lineWidth=.04;for(const [x,y] of [[.32,.49],[.52,.26],[.69,.58]]){g.beginPath();g.moveTo(x,y);g.quadraticCurveTo(x-.05,y+.09,x-.01,y+.16);g.stroke();}g.restore();});
+  }
+  // 回す数字の窓。値と窓の並びは別々の札に残す。
+  function drawNumberWindow(x,y,value,index) {
+    blit('numberWindow',x,y,(g,t)=>{g.save();g.scale(t,t);g.lineWidth=.035;g.strokeStyle='#594431';
+      g.fillStyle='rgba(20,15,10,.3)';rr(g,.13,.2,.77,.72,.08);g.fill();
+      g.fillStyle='#ad8454';rr(g,.1,.12,.77,.72,.08);g.fill();g.stroke();
+      g.fillStyle='#332f31';rr(g,.23,.23,.44,.45,.03);g.fill();
+      g.fillStyle='#efe2be';rr(g,.27,.26,.36,.38,.03);g.fill();
+      g.strokeStyle='#c5c0ae';g.lineWidth=.055;for(const y of [.29,.43,.57]){g.beginPath();g.moveTo(.75,y);g.lineTo(.84,y);g.stroke();}
+      g.restore();});
+    drawTag(x-.35,y+.25,value,'#725235');
+    if(index!=null)drawTag(x,y,index,'#283048');
+  }
+  function drawSnow(x,y) {
+    blit('snowFloor',x,y,(g,t)=>{g.save();g.scale(t,t);g.fillStyle='#dce9ed';g.fillRect(0,0,1,1);
+      g.fillStyle='#f6fbf7';g.beginPath();g.moveTo(0,0);g.lineTo(1,0);g.lineTo(1,.65);g.quadraticCurveTo(.5,.4,0,.75);g.closePath();g.fill();
+      g.strokeStyle='#aec8d6';g.lineWidth=.035;for(const y of [.28,.78]){g.beginPath();g.moveTo(.12,y);g.quadraticCurveTo(.4,y-.13,.65,y-.03);g.stroke();}
+      g.strokeStyle='#bbd2dc';g.lineWidth=.025;g.strokeRect(.015,.015,.97,.97);g.restore();});
+  }
+  function drawFlagGate(x,y,dir,passed) {
+    blit('flagGate'+dir+!!passed,x,y,(g,t)=>{g.save();g.scale(t,t);g.translate(.5,.5);g.rotate(({N:0,E:1,S:2,W:3}[dir]||0)*Math.PI/2);g.lineWidth=.035;g.strokeStyle='#423c38';
+      for(const side of [-1,1]){g.fillStyle='#929da3';oval(g,side*.36,.17,.07,.09);g.fill();
+        g.strokeStyle='#494d50';g.lineWidth=.05;g.beginPath();g.moveTo(side*.36,.2);g.lineTo(side*.36,-.28);g.stroke();
+        g.fillStyle=passed?'#62bd83':'#dc7554';g.strokeStyle=passed?'#285c41':'#7e372e';g.lineWidth=.025;g.beginPath();g.moveTo(side*.36,-.29);g.lineTo(side*.21,-.22);g.lineTo(side*.36,-.14);g.closePath();g.fill();g.stroke();}
+      g.strokeStyle=passed?'#285c41':'#7e372e';g.fillStyle=passed?'#a6e8b1':'#ffe1ab';g.lineWidth=.04;g.strokeStyle='#2c2522';g.beginPath();g.moveTo(0,-.24);g.lineTo(.18,.1);g.lineTo(0,.02);g.lineTo(-.18,.1);g.closePath();g.fill();g.stroke();g.restore();});
+  }
+  function drawShadow(x,y,dir,now) {
+    ctx.save();ctx.globalAlpha=.8;ctx.translate((x+.5)*tile,(y+.5)*tile);ctx.scale(.9,.9);ctx.translate(-.5*tile,-.5*tile);
+    blit('shadow',0,0,(g,t)=>{g.save();g.scale(t,t);g.fillStyle='#554369';g.strokeStyle='#33273f';g.lineWidth=.035;
+      oval(g,.5,.73,.3,.12);g.fill();rr(g,.3,.39,.4,.35,.17);g.fill();g.stroke();oval(g,.5,.28,.2,.21);g.fill();g.stroke();g.fillStyle='#beadd4';oval(g,.44,.27,.03,.04);g.fill();oval(g,.58,.27,.03,.04);g.fill();g.restore();});ctx.restore();
+  }
+
   // 印の形：丸・三角・四角・ひし形・十字・星を、黒い縁取りの太い形で描く（扉や床の印）。形は '○' '△' '□' '◇' '＋' '☆'
   // （黒い字の ● ▲ ■ ◆ ★ も同じ形）。size はマスに対する横幅（省略で .5）
   function shapePath(g, kind, cx, cy, r) {
@@ -11126,14 +11260,6 @@ window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/bas
     });
   }
   // 高さの目盛り：下から0・1・2・3。存在する段は金色、今の段は白いわく。数字を使わず、複数階も全部見せる。
-  function drawHeightGauge(x,y,levels,current) {
-    const ls=[...new Set(levels)].sort(),key='height'+ls.join(',')+':'+current;
-    blit(key,x,y,(g,t)=>{
-      g.fillStyle='#252a38';rr(g,t*.72,t*.1,t*.25,t*.78,t*.035);g.fill();
-      for(let z=0;z<4;z++) {const yy=t*(.72-z*.17);g.fillStyle=ls.includes(z)?'#e6bc64':'#485062';g.fillRect(t*.765,yy,t*.16,t*.11);
-        if(z===current){g.strokeStyle='#ffffff';g.lineWidth=Math.max(1,t*.025);g.strokeRect(t*.745,yy-t*.02,t*.2,t*.15);}}
-    });
-  }
 
   // 鍵と扉の飾りは同じ形にして、色だけでなく形でも組を見分ける。
   function drawRouteBadge(x,y,index,size=.4) {
@@ -11196,6 +11322,148 @@ window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/bas
     });
   }
 
+  // 糸は、歩けるとなりのマスだけへ伸ばす。細い束と結び目を写して使う。
+  function drawWebThread(x,y,dirs) {
+    blit('webThread'+dirs,x,y,(g,t)=>{
+      g.lineCap='round';g.lineJoin='round';
+      for(const [color,width] of [['#263b43',.18],['#89b8bc',.09],['#e3f3dc',.045]]){
+        g.strokeStyle=color;g.lineWidth=t*width;g.beginPath();
+        for(const d of dirs){const [dx,dy]=DIRV[d];g.moveTo(t*.5,t*.5);g.lineTo(t*(.5+dx*.5),t*(.5+dy*.5));}g.stroke();
+      }
+      g.strokeStyle='#c9e3cf';g.lineWidth=t*.022;g.beginPath();
+      for(const d of dirs){const [dx,dy]=DIRV[d];g.moveTo(t*.5,t*.5);g.quadraticCurveTo(t*(.5+dx*.25-dy*.055),t*(.5+dy*.25+dx*.055),t*(.5+dx*.5),t*(.5+dy*.5));}g.stroke();
+      // つながる糸どうしの間だけに、たるんだ細い横糸を張る。
+      g.strokeStyle='#b4d1c6';g.lineWidth=Math.max(.7,t*.018);g.beginPath();
+      for(let i=0;i<4;i++){const a=K.ORDER[i],b=K.ORDER[(i+1)%4];if(!dirs.includes(a)||!dirs.includes(b))continue;
+        const [ax,ay]=DIRV[a],[bx,by]=DIRV[b];for(const r of [.16,.3]){g.moveTo(t*(.5+ax*r),t*(.5+ay*r));g.quadraticCurveTo(t*(.5+(ax+bx)*r*.18),t*(.5+(ay+by)*r*.18),t*(.5+bx*r),t*(.5+by*r));}}
+      g.stroke();
+    });
+  }
+  // 登る壁：石の面に、指を掛ける太い取っ手と留め金。
+  function drawClimbWall(x,y) {
+    blit('climbWall',x,y,(g,t)=>{
+      g.fillStyle='#776955';g.fillRect(0,0,t,t);g.strokeStyle='#4c443c';g.lineWidth=t*.035;g.strokeRect(t*.025,t*.025,t*.95,t*.95);
+      g.fillStyle='#99856a';g.fillRect(t*.04,t*.04,t*.92,t*.06);g.fillRect(t*.08,t*.64,t*.25,t*.1);
+      g.strokeStyle='#322c29';g.lineWidth=t*.16;g.lineCap='round';g.beginPath();g.moveTo(t*.22,t*.63);g.lineTo(t*.22,t*.39);g.lineTo(t*.78,t*.39);g.lineTo(t*.78,t*.63);g.stroke();
+      g.strokeStyle='#e2c995';g.lineWidth=t*.09;g.stroke();g.fillStyle='#b68e53';for(const xx of [.18,.74])g.fillRect(t*xx,t*.57,t*.09,t*.13);
+    });
+  }
+  // 手すりの乗り口。閉じた時は横棒、開くと横棒が柱へ引っこむ。
+  function drawHandrail(x,y,dir,open,index) {
+    blit('handrail'+dir+open+index,x,y,(g,t)=>{
+      g.save();turnTo(g,t,dir);g.fillStyle='#444654';rr(g,t*.1,t*.04,t*.8,t*.92,t*.06);g.fill();
+      for(const xx of [.18,.76]){g.fillStyle='#252b35';g.fillRect(t*xx,t*.1,t*.09,t*.8);g.fillStyle='#a4b7bb';g.fillRect(t*xx,t*.1,t*.035,t*.76);}
+      if(!open){g.fillStyle='#533f37';g.fillRect(t*.2,t*.24,t*.6,t*.15);g.fillStyle='#d59c66';g.fillRect(t*.2,t*.24,t*.6,t*.05);}
+      else {g.strokeStyle='#f4d47e';g.lineWidth=t*.07;g.beginPath();g.moveTo(t*.38,t*.57);g.lineTo(t*.5,t*.44);g.lineTo(t*.62,t*.57);g.stroke();}
+      g.fillStyle=hue(index)[open?'lit':'dim'];for(const xx of [.16,.74]){oval(g,t*(xx+.045),t*.12,t*.075,t*.075);g.fill();}g.restore();
+    });
+    drawRouteBadge(x,y+.22,index,.24);
+  }
+  // ロープの乗り口：登り降りは縄ばしご、振り移りは輪になった縄。先の矢じりが入力の向き。
+  function drawRopeDock(x,y,dir,swing,index) {
+    blit('ropeDock'+dir+swing+index,x,y,(g,t)=>{
+      g.fillStyle='#745439';rr(g,t*.07,t*.08,t*.86,t*.83,t*.06);g.fill();g.strokeStyle='#c29659';g.lineWidth=t*.03;g.stroke();
+      g.strokeStyle='#3e3028';g.lineWidth=t*.12;g.lineCap='round';g.beginPath();g.moveTo(t*.27,t*.12);
+      if(swing)g.bezierCurveTo(t*.12,t*.78,t*.76,t*.84,t*.66,t*.12);else {g.lineTo(t*.27,t*.72);g.moveTo(t*.6,t*.12);g.lineTo(t*.6,t*.72);}g.stroke();
+      g.strokeStyle=swing?'#bde1a3':'#edcc8a';g.lineWidth=t*.065;g.stroke();
+      if(!swing){g.strokeStyle='#dbb578';g.lineWidth=t*.065;for(const yy of [.31,.5,.69]){g.beginPath();g.moveTo(t*.27,t*yy);g.lineTo(t*.6,t*yy);g.stroke();}}
+      g.save();g.translate(t*.44,t*.48);g.rotate({N:0,E:Math.PI/2,S:Math.PI,W:-Math.PI/2}[dir]);g.strokeStyle='#fff0bc';g.lineWidth=t*.055;g.beginPath();g.moveTo(-t*.1,t*.02);g.lineTo(0,-t*.09);g.lineTo(t*.1,t*.02);g.stroke();g.restore();
+    });
+    drawRouteBadge(x-.24,y-.23,index,.22);
+  }
+  // 回す配線：円い回転台と銅の導線。通電した線だけ白黄色に光る。
+  function drawWireFloor(x,y,dirs,on) {
+    blit('wireFloor'+dirs+on,x,y,(g,t)=>{
+      g.fillStyle='#303c49';rr(g,t*.04,t*.04,t*.92,t*.92,t*.09);g.fill();g.strokeStyle='#899398';g.lineWidth=t*.04;g.stroke();
+      g.fillStyle='#4d5b65';oval(g,t*.5,t*.5,t*.34,t*.34);g.fill();g.strokeStyle='#232c37';g.lineWidth=t*.035;g.stroke();
+      g.lineCap='round';for(const [color,width] of [['#332a21',.21],[on?'#ffdf78':'#b18456',.14],[on?'#fff5bc':'#d7b787',.045]]){
+        g.strokeStyle=color;g.lineWidth=t*width;g.beginPath();for(const d of dirs){const [dx,dy]=DIRV[d];g.moveTo(t*.5,t*.5);g.lineTo(t*(.5+dx*.48),t*(.5+dy*.48));}g.stroke();
+      }
+      g.fillStyle='#d4c299';for(const [xx,yy] of [[.14,.14],[.86,.86]]){oval(g,t*xx,t*yy,t*.035,t*.035);g.fill();}
+    });
+  }
+  function drawPowerSource(x,y,dir) {
+    blit('powerSource'+dir,x,y,(g,t)=>{
+      g.save();turnTo(g,t,dir);g.fillStyle='#d0b075';g.fillRect(t*.4,0,t*.2,t*.24);g.fillStyle='#272e3b';rr(g,t*.13,t*.19,t*.74,t*.7,t*.08);g.fill();
+      g.fillStyle='#a17f4b';rr(g,t*.19,t*.23,t*.62,t*.59,t*.05);g.fill();g.fillStyle='#f7d76e';g.fillRect(t*.25,t*.3,t*.5,t*.4);
+      g.fillStyle='#5b482c';g.beginPath();g.moveTo(t*.54,t*.31);g.lineTo(t*.37,t*.54);g.lineTo(t*.5,t*.54);g.lineTo(t*.45,t*.71);g.lineTo(t*.65,t*.46);g.lineTo(t*.52,t*.46);g.closePath();g.fill();g.restore();
+    });
+  }
+  // ぶつかって回すスイッチ。中央の飾りと同じ組の台が右へ回る。
+  function drawTurnSwitch(x,y,index) {
+    drawPlate(x,y,0,index);
+    blit('turnSwitch'+index,x,y,(g,t)=>{
+      g.strokeStyle='#fff0ba';g.lineWidth=t*.055;g.lineCap='round';g.beginPath();g.arc(t*.5,t*.5,t*.29,Math.PI*.65,Math.PI*2.2);g.stroke();
+      g.fillStyle='#fff0ba';g.beginPath();g.moveTo(t*.83,t*.6);g.lineTo(t*.65,t*.56);g.lineTo(t*.8,t*.42);g.closePath();g.fill();
+    });drawRouteBadge(x,y,index,.27);
+  }
+
+  // 小さな矢じり。逃げ先の予告や、装置の次の向きを示す。
+  function drawChevron(x,y,dir,color='#fff0bc',size=.5) {
+    blit('chevron'+dir+color+size,x,y,(g,t)=>{
+      g.save();g.translate(t*.5,t*.5);g.rotate(K.ORDER.indexOf(dir)*Math.PI/2);
+      const r=t*size;g.lineJoin='round';g.lineCap='round';
+      for(const [col,w] of [['#302c34',.17],[color,.09]]){g.strokeStyle=col;g.lineWidth=t*w;g.beginPath();g.moveTo(-r*.36,r*.16);g.lineTo(0,-r*.24);g.lineTo(r*.36,r*.16);g.stroke();}g.restore();
+    });
+  }
+  function drawSheep(x,y,index=0,dir='N') {
+    blit('sheep'+index+dir,x,y,(g,t)=>{
+      g.fillStyle='rgba(30,24,25,.3)';oval(g,t*.53,t*.65,t*.36,t*.27);g.fill();
+      g.save();turnTo(g,t,dir);g.fillStyle='#51443e';for(const xx of [.26,.64])g.fillRect(t*xx,t*.55,t*.1,t*.25);
+      g.fillStyle=['#f4dfb9','#d9c6ef','#ffe18e','#b9e5df'][index%4];g.strokeStyle='#776653';g.lineWidth=t*.035;
+      for(const [xx,yy,r] of [[.35,.43,.2],[.63,.43,.2],[.35,.62,.19],[.63,.62,.19],[.49,.51,.24]]){oval(g,t*xx,t*yy,t*r,t*r);g.fill();g.stroke();}
+      g.fillStyle='#5b4e47';oval(g,t*.5,t*.23,t*.16,t*.19);g.fill();oval(g,t*.28,t*.21,t*.1,t*.055);g.fill();oval(g,t*.72,t*.21,t*.1,t*.055);g.fill();
+      g.fillStyle='#fff8e9';for(const xx of [.44,.56]){oval(g,t*xx,t*.17,t*.026,t*.035);g.fill();}g.restore();
+    });
+  }
+  function drawPen(x,y,dir) {
+    blit('pen'+dir,x,y,(g,t)=>{
+      g.fillStyle='#60956a';g.fillRect(t*.04,t*.04,t*.92,t*.92);
+      g.save();turnTo(g,t,dir);g.lineCap='round';
+      for(const [col,w] of [['#483b2d',.12],['#e0b77b',.065]]){g.strokeStyle=col;g.lineWidth=t*w;g.beginPath();g.moveTo(t*.09,t*.12);g.lineTo(t*.09,t*.85);g.lineTo(t*.91,t*.85);g.lineTo(t*.91,t*.12);g.stroke();}
+      g.fillStyle='#f2d699';for(const xx of [.09,.91])for(const yy of [.14,.5,.85]){oval(g,t*xx,t*yy,t*.07,t*.07);g.fill();}g.restore();
+    });
+  }
+  function drawSpring(x,y,dir) {
+    blit('spring'+dir,x,y,(g,t)=>{
+      g.save();turnTo(g,t,dir);g.fillStyle='#343d49';rr(g,t*.09,t*.08,t*.82,t*.84,t*.08);g.fill();g.strokeStyle='#9c9c94';g.lineWidth=t*.04;g.stroke();
+      g.lineJoin='round';for(const [col,w] of [['#292a30',.13],['#d5dce0',.065]]){g.strokeStyle=col;g.lineWidth=t*w;g.beginPath();g.moveTo(t*.5,t*.82);for(let i=0;i<4;i++){const yy=.75-i*.13;g.bezierCurveTo(t*.07,t*(yy+.04),t*.15,t*(yy-.13),t*.5,t*(yy-.13));g.bezierCurveTo(t*.86,t*(yy-.13),t*.92,t*yy,t*.5,t*yy);}g.lineTo(t*.5,t*.3);g.stroke();}
+      g.fillStyle='#d79a4d';rr(g,t*.18,t*.12,t*.64,t*.2,t*.035);g.fill();g.fillStyle='#ffe0a0';g.fillRect(t*.2,t*.12,t*.6,t*.055);g.restore();
+    });drawChevron(x,y-.28,dir,'#fff0bc',.3);
+  }
+  function drawMirror(x,y,slash) {
+    blit('mirror'+slash,x,y,(g,t)=>{
+      g.fillStyle='#394b59';oval(g,t*.5,t*.55,t*.39,t*.36);g.fill();g.strokeStyle='#9c9c91';g.lineWidth=t*.045;g.stroke();
+      g.save();g.translate(t*.5,t*.5);g.rotate(slash?-Math.PI/4:Math.PI/4);
+      g.fillStyle='#b6d8e0';rr(g,-t*.11,-t*.43,t*.22,t*.86,t*.04);g.fill();g.strokeStyle='#425561';g.lineWidth=t*.045;g.stroke();
+      g.fillStyle='#f0ffff';g.fillRect(-t*.065,-t*.37,t*.055,t*.74);g.restore();
+      g.fillStyle='#d4bc82';oval(g,t*.5,t*.5,t*.07,t*.07);g.fill();
+    });
+  }
+  function drawLightSource(x,y,dir) {
+    blit('lightSource'+dir,x,y,(g,t)=>{
+      g.save();turnTo(g,t,dir);g.fillStyle='#393d49';rr(g,t*.16,t*.25,t*.68,t*.64,t*.08);g.fill();g.strokeStyle='#a38b58';g.lineWidth=t*.05;g.stroke();
+      g.fillStyle='#b79859';g.fillRect(t*.27,t*.12,t*.46,t*.3);g.fillStyle='#fff4b8';oval(g,t*.5,t*.22,t*.25,t*.12);g.fill();
+      g.fillStyle='#69552f';g.fillRect(t*.28,t*.58,t*.44,t*.14);g.restore();
+    });
+  }
+  function drawReceiver(x,y,on,index=4) {
+    blit('receiver'+on+index,x,y,(g,t)=>{
+      g.fillStyle='#343642';oval(g,t*.5,t*.53,t*.35,t*.35);g.fill();g.strokeStyle=hue(index).lit;g.lineWidth=t*.065;g.stroke();
+      g.fillStyle=on?'#fff4b8':'#3c4854';oval(g,t*.5,t*.5,t*.24,t*.24);g.fill();
+      g.strokeStyle=on?'#fbd871':'#7b8b92';g.lineWidth=t*.035;g.beginPath();g.moveTo(t*.28,t*.5);g.lineTo(t*.72,t*.5);g.moveTo(t*.5,t*.28);g.lineTo(t*.5,t*.72);g.stroke();
+    });
+  }
+  // 天気の絵。切替器にも、通れる道にも同じ絵を載せる。
+  function drawWeatherIcon(x,y,weather,size=.65) {
+    blit('weatherIcon'+weather+size,x,y,(g,t)=>{
+      g.save();g.translate(t*.5,t*.5);g.scale(size,size);g.lineCap='round';g.lineJoin='round';
+      if(weather===0){g.strokeStyle='#f9d36c';g.lineWidth=t*.065;for(let i=0;i<8;i++){const a=i*Math.PI/4;g.beginPath();g.moveTo(Math.cos(a)*t*.3,Math.sin(a)*t*.3);g.lineTo(Math.cos(a)*t*.43,Math.sin(a)*t*.43);g.stroke();}g.fillStyle='#ffce57';oval(g,0,0,t*.21,t*.21);g.fill();g.strokeStyle='#956932';g.lineWidth=t*.035;g.stroke();}
+      else if(weather===1){g.fillStyle='#c3dfeb';g.strokeStyle='#516d87';g.lineWidth=t*.035;g.beginPath();g.moveTo(-t*.35,t*.04);g.bezierCurveTo(-t*.55,-t*.19,-t*.24,-t*.38,-t*.1,-t*.27);g.bezierCurveTo(t*.02,-t*.53,t*.4,-t*.32,t*.32,-t*.14);g.bezierCurveTo(t*.59,-t*.16,t*.53,t*.15,t*.3,t*.13);g.lineTo(-t*.35,t*.13);g.closePath();g.fill();g.stroke();g.strokeStyle='#72caff';g.lineWidth=t*.07;for(const xx of [-.22,0,.22]){g.beginPath();g.moveTo(t*(xx+.05),t*.25);g.lineTo(t*(xx-.02),t*.41);g.stroke();}}
+      else {g.strokeStyle='#e0f7ff';g.lineWidth=t*.07;for(let i=0;i<6;i++){const a=i*Math.PI/3;g.save();g.rotate(a);g.beginPath();g.moveTo(0,0);g.lineTo(0,-t*.43);g.moveTo(-t*.1,-t*.25);g.lineTo(0,-t*.15);g.lineTo(t*.1,-t*.25);g.stroke();g.restore();}}g.restore();
+    });
+  }
+
   function frame(now) {
     if (level) {
       let t = 1;
@@ -11220,6 +11488,7 @@ window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/bas
       const R={ctx,tile,px,py,facing,now,floor:drawFloor,wall:drawWall,goal:drawGoal,entrance:drawEntrance,player:drawPlayer,roundRect,
         text(x,y,text) { ctx.fillStyle='#f3ead7';ctx.font=(tile*.32)+'px sans-serif';ctx.textAlign='center';ctx.fillText(text,(x+.5)*tile,(y+.6)*tile); },
         // 仕掛けが使う部品（引数は 仕掛けの足し方.md の「描く道具R」）
+        ball:drawBall,socket:drawSocket,bush:drawBush,numberWindow:drawNumberWindow,snow:drawSnow,flagGate:drawFlagGate,shadow:drawShadow,
         tag:drawTag,grass:drawGrass,fire:drawFire,burnt:drawBurnt,plate:drawPlate,door:drawDoor,crate:drawCrate,
         ice:drawIce,iceBlock:drawIceBlock,water:drawWater,sand:drawSand,person:drawPerson,sightCone:drawSight,
         switchButton:drawSwitch,fence:drawFence,partner:drawPartner,chest:drawChest,tree:drawTree,glassWall:drawGlassWall,
@@ -11228,7 +11497,11 @@ window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/bas
         rubble:drawRubble,lamp:drawLamp,updraft:drawUpdraft,thinIce:drawThinIce,
         stairs:drawStairs,deck:drawDeck,liftWell:drawLiftWell,lift:drawLift,slope:drawSlope,snowball:drawSnowball,shape:drawShape,swingArm:drawSwingArm,
         keyItem:drawKeyItem,lockDoor:drawLockDoor,routeBadge:drawRouteBadge,conveyor:drawConveyor,wind:drawWind,leaf:drawLeaf,
-        hand:drawHand,signboard:drawSignboard,shelf:drawShelf,cannon:drawCannon,heightGauge:drawHeightGauge,
+        hand:drawHand,signboard:drawSignboard,shelf:drawShelf,cannon:drawCannon,
+        chevron:drawChevron,sheep:drawSheep,pen:drawPen,spring:drawSpring,mirror:drawMirror,
+        lightSource:drawLightSource,receiver:drawReceiver,weatherIcon:drawWeatherIcon,
+        webThread:drawWebThread,climbWall:drawClimbWall,handrail:drawHandrail,ropeDock:drawRopeDock,
+        wireFloor:drawWireFloor,powerSource:drawPowerSource,turnSwitch:drawTurnSwitch,
         wallsFrom(w) { wallLook = typeof w === 'function' ? w : w ? (x, y) => !!w[y]?.[x] : null; }};
       wallLook = null;
       try { mod.draw(R,level,state,anim?{...anim,t,e}:null); } finally { wallLook = null; }
