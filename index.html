@@ -178,7 +178,7 @@
   // 地図・仕掛けの置き方の目印。定義のいちばん上の説明・試験用項目だけ外す。
   // この規則を変えたら tools/old-sigs.cjs で旧版の控えも作り直す。
   //   grade（手で決めた段）も遊びの形ではないので外す（今までのステージには無い項目なので、旧版の目印は変わらない）
-  const NOT_PLAY = new Set(['name','hint','harder','traps','obstacles','limit','grade']);
+  const NOT_PLAY = new Set(['name','hint','harder','traps','obstacles','detours','limit','grade']);
   function sigOf(d) {
     const s=JSON.stringify(d,function(k,v){ return this===d && (NOT_PLAY.has(k) || /Why$/.test(k)) ? undefined : v; }); let h=2166136261;
     for(let i=0;i<s.length;i++) { h^=s.charCodeAt(i); h=Math.imul(h,16777619); }
@@ -213,7 +213,10 @@
   }
   function register(mod) {
     const methods = ['parse','initial','step','key','isGoal','instances','draw'];
-    if (!mod || !/^w[1-9]-[1-8]$/.test(mod.id) || mod.id !== `w${mod.world}-${mod.stage}` ||
+    // 同じジムに別の版を並べる時は、IDの後ろに「-b」のような1文字と、画面に出す版の名前 variant を付ける
+    //   （2026-12-15 ジム6の寄り道あり版。本人が遊び比べて決める）
+    if (!mod || !/^w[1-9]-[1-8](-[a-z])?$/.test(mod.id) || mod.id.replace(/-[a-z]$/,'') !== `w${mod.world}-${mod.stage}` ||
+        (/-[a-z]$/.test(mod.id) !== (typeof mod.variant==='string' && mod.variant!=='')) ||
         !mod.title || !Array.isArray(mod.levels) || !mod.levels.length ||
         methods.some(k=>typeof mod[k] !== 'function')) throw Error('登録する仕掛けの形が違います');
     if (mods.some(m=>m.id===mod.id)) throw Error('登録済み: '+mod.id);
@@ -310,10 +313,22 @@
         if(!ids.includes(o)) error(3,'知らない障害のID: '+o);
         if(traps.includes(o)) error(3,'罠と障害の両方になっています: '+o);
       }
-      const need=ids.filter(id=>!traps.includes(id) && !obstacles.includes(id));
+      // 寄り道（checks.detours）：使わなくても解けるが、使ってもクリアできる物（切らなくてよい木・行かなくてよい部屋へのワープなど）。
+      //   遊ぶ人に「どれを使うか」を選ばせるために置く。試験2・3の「要る」からは外し、代わりに「触れられる・使ってもクリアできる」を確かめる。
+      //   使うと必ず行き止まりになる物は罠にする（2026-12-15 本人「決まりを広げて作り直す」）。ステージの定義に書いたら、そのステージだけに効く（罠と同じ）
+      const ownD=Object.prototype.hasOwnProperty.call(def,'detours');
+      let detours=(ownD?def.detours:checks.detours) || [];
+      const detoursWhy=ownD?(def.detoursWhy ?? checks.detoursWhy):checks.detoursWhy;
+      if(!Array.isArray(detours)) {error(3,'寄り道（detours）はIDの配列にしてください');detours=[];}
+      if(detours.length && !detoursWhy?.trim()) error(3,'寄り道を置く理由がありません');
+      for(const d of detours) {
+        if(!ids.includes(d)) error(3,'知らない寄り道のID: '+d);
+        if(traps.includes(d)||obstacles.includes(d)) error(3,'寄り道が罠か障害にもなっています: '+d);
+      }
+      const need=ids.filter(id=>!traps.includes(id) && !obstacles.includes(id) && !detours.includes(id));
       const notObstacle=ids.filter(id=>!obstacles.includes(id));
       const run=(blocked,full=false,watch)=>solve(mod,level,{blocked,full,limit,watch});
-      const sol=run(new Set(),true,new Set(traps));
+      const sol=run(new Set(),true,new Set([...traps,...detours]));
       Object.assign(metrics,{moves:sol.moves,path:sol.path,reachable:sol.explored,deadEnds:sol.deadEnds});
       if(sol.limited) error(0,'確かめきれない（探索上限 '+limit+'）');
       if(!sol.found) error(0,'ゴールへ行けません');
@@ -351,6 +366,11 @@
         const hits=sol.watched.filter(w=>w.ids.includes(t));
         if(!hits.length) error(3,'罠に触れられません（意味の無い所に置かない）: '+t);
         else if(hits.some(w=>sol.reaches[w.dest])) error(3,'罠を使ってもクリアできます（罠になっていない）: '+t);
+      }
+      if(!sol.limited) for(const d of detours) {
+        const hits=sol.watched.filter(w=>w.ids.includes(d));
+        if(!hits.length) error(3,'寄り道に触れられません（意味の無い所に置かない）: '+d);
+        else if(!hits.some(w=>sol.reaches[w.dest])) error(3,'寄り道を使うと必ずクリアできなくなります（罠にする）: '+d);
       }
       if(sol.found && !sol.limited) for(const o of obstacles) {
         const r=run(new Set([o]));
@@ -1313,75 +1333,103 @@ const point=(x,y)=>x+','+y;
     "id": "s1",
     "name": "ステージ1",
     "map": [
-      "#####",
-      "###S#",
-      "##..#",
-      "##T##",
-      "#..##",
-      "#T###",
-      "#G###",
-      "#####"
+      "########",
+      "#####.S#",
+      "###.T.##",
+      "#GT.####",
+      "########"
     ],
-    "hint": "木にぶつかると、その1本を切れるよ。切ったら、もう1歩で進もう。"
+    "hint": "木の方へ進むと、その1本を切るよ。切った時は動かないので、同じ向きにもう1歩で切り株の上へ進もう。"
   },
   {
     "id": "s2",
     "name": "ステージ2",
     "map": [
-      "#########",
-      "#######G#",
-      "####.TT.#",
-      "##.T.####",
-      "#..######",
-      "#S#######",
-      "#########"
+      "########",
+      "#S.#####",
+      "##..####",
+      "###T####",
+      "###..###",
+      "####T###",
+      "####..##",
+      "#####T##",
+      "#####T##",
+      "#####.G#",
+      "########"
     ],
-    "hint": "木にぶつかると、その1本を切れるよ。切ったら、もう1歩で進もう。",
-    "harder": "木が2本続く所がある（1回ぶつかって切れるのは手前の1本だけ）。木を3本に増やした。"
+    "hint": "木の方へ進むと、その1本を切るよ。切った時は動かないので、同じ向きにもう1歩で切り株の上へ進もう。1回ぶつかって切れるのは、1本だけだよ。",
+    "harder": "木が2本続く所がある（切り株の上から、すぐ次の木を切る手が要る）。要る木を2本から4本に増やした。"
   },
   {
     "id": "s3",
     "name": "ステージ3",
     "map": [
-      "######",
-      "#...##",
-      "#S#T##",
-      "###..#",
-      "####T#",
-      "#GTT.#",
-      "######"
+      "#########",
+      "#....####",
+      "#T#######",
+      "#..T.####",
+      "#T##G####",
+      "#..######",
+      "##T####S#",
+      "##T####.#",
+      "##..T.#.#",
+      "#####.T.#",
+      "#########"
     ],
-    "hint": "木にぶつかると、その1本を切れるよ。切ったら、もう1歩で進もう。",
-    "harder": "出口から一度遠ざかって、裏から回る道を通らないと次の木に届かない。木を4本に増やした。"
+    "hint": "木の方へ進むと、その1本を切るよ。切った時は動かないので、同じ向きにもう1歩で切り株の上へ進もう。切る前に、その木の先がどこへ続くか見よう。",
+    "harder": "出口から一度遠ざかって歩く手が要る（いちばん少なくて7手）。要る木を6本に増やし、木でふさいだ行き止まりの分かれ道を1つ置いた（木の先が曲がりながら4マス続き、出口へ向かって見える）。",
+    "detours": [
+      "t0"
+    ],
+    "detoursWhy": "要る道から分かれる行き止まりの道（寄り道）を、木でふさいで置く。木の先は曲がりながら4マス続き、端は分かれ目より出口に近いので、出口へ続くように見え、先までたどって比べないと見分けられない（本家 Let's Go の2択のツタの分かれ道を、この仕掛けに合わせて行き止まりにした物）。分かれ道の床は、迷わせる役のある床として残す（役の無い床の決まりは、分かれ道の中だけ外す）。この仕掛けは切ると床が増えるだけで、どの手も歩いて戻れるので、切ると必ずクリアできなくなる木（罠）は作れない。難しさの物差しは同じ寄り道を要る木を切るたびに数え直す（選ぶ所1・点6.5）。1回だけ数えると点6.5（段3）。寄り道を外すと段3（点5.5）。"
   },
   {
     "id": "s4",
     "name": "ステージ4",
     "map": [
-      "#######",
-      "###.T.#",
-      "#.T.#T#",
-      "#G###T#",
-      "####..#",
-      "###S.##",
-      "#######"
+      "#########",
+      "#.T..T..#",
+      "#.##T##T#",
+      "#T##.#..#",
+      "#T#..#T##",
+      "#.####.##",
+      "#.T.#..##",
+      "#T#G#S###",
+      "#..######",
+      "##..#####",
+      "#########"
     ],
-    "hint": "木にぶつかると、その1本を切れるよ。切ったら、もう1歩で進もう。",
-    "harder": "切ると出口から遠ざかる向きの木を、1本切らないと進めない。"
+    "hint": "木の方へ進むと、その1本を切るよ。切った時は動かないので、同じ向きにもう1歩で切り株の上へ進もう。分かれ道では、どちらの道も先までたどってみよう。",
+    "harder": "切ると出口から遠ざかる向きの木を切る手が要る（いちばん少なくて3本）。要る木を7本に、行き止まりの分かれ道を1つから2つに増やした。",
+    "detours": [
+      "t2",
+      "t8"
+    ],
+    "detoursWhy": "要る道から分かれる行き止まりの道（寄り道）を、木でふさいで置く。木の先は曲がりながら3・4マス続き、端は分かれ目より出口に近いので、出口へ続くように見え、先までたどって比べないと見分けられない（本家 Let's Go の2択のツタの分かれ道を、この仕掛けに合わせて行き止まりにした物）。分かれ道の床は、迷わせる役のある床として残す（役の無い床の決まりは、分かれ道の中だけ外す）。この仕掛けは切ると床が増えるだけで、どの手も歩いて戻れるので、切ると必ずクリアできなくなる木（罠）は作れない。難しさの物差しは同じ寄り道を要る木を切るたびに数え直す（選ぶ所4・点11）。1回だけ数えると点8.4（段4）。寄り道を外すと段3（点6.4）。"
   },
   {
     "id": "s5",
     "name": "ステージ5",
     "map": [
-      "########",
-      "###.T..#",
-      "###G##T#",
-      "#S####.#",
-      "#...TT.#",
-      "########"
+      "#########",
+      "###...T##",
+      "###S##T##",
+      "######..#",
+      "#.G#..#T#",
+      "#T#.#.T.#",
+      "#.#..##.#",
+      "#.##.##T#",
+      "#T##T##.#",
+      "#..T..T.#",
+      "#########"
     ],
-    "hint": "木にぶつかると、その1本を切れるよ。切ったら、もう1歩で進もう。",
-    "harder": "出口から遠ざかる向きに切る木が2本になり、手数もいちばん多い。"
+    "hint": "木の方へ進むと、その1本を切るよ。切った時は動かないので、同じ向きにもう1歩で切り株の上へ進もう。切り株の上に立ったら、まわりの木も見てみよう。",
+    "harder": "切り株の上で曲がって、横の木を切る手が要る（曲がり角に2本続く木）。要る木を8本に増やした。行き止まりの分かれ道は2つのまま。",
+    "detours": [
+      "t4",
+      "t7"
+    ],
+    "detoursWhy": "要る道から分かれる行き止まりの道（寄り道）を、木でふさいで置く。木の先は曲がりながら3・4マス続き、端は分かれ目より出口に近いので、出口へ続くように見え、先までたどって比べないと見分けられない（本家 Let's Go の2択のツタの分かれ道を、この仕掛けに合わせて行き止まりにした物）。分かれ道の床は、迷わせる役のある床として残す（役の無い床の決まりは、分かれ道の中だけ外す）。この仕掛けは切ると床が増えるだけで、どの手も歩いて戻れるので、切ると必ずクリアできなくなる木（罠）は作れない。難しさの物差しは同じ寄り道を要る木を切るたびに数え直す（選ぶ所5・点14.1）。1回だけ数えると点9.3（段4）。寄り道を外すと段4（点7.3）。"
   }
 ],parse,
     initial:l=>({px:l.start.x,py:l.start.y,cut:0}),step,key:s=>[s.px,s.py,s.cut].join(','),
@@ -1394,16 +1442,17 @@ const point=(x,y)=>x+','+y;
       return null;
     },
     checks:{
-      // 行き止まりの道（木の無い、どこへも通じない床）は壁にした。切れる木は1本道の仕掛けなので、遊べる形は最短手数の3倍に届かない
-      minStatesRatio:1.5,minStatesRatioWhy:'切れる木は、切ると道が1つ開くだけの1本道の仕掛けで、分かれ道を作ると使わない外れの木か、どこへも通じない床になる（決めたこと1・6の注）。どこへも通じない床は壁にしたので、遊べる形は、切った木の数ごとに「そこまでに立てる床」を足し合わせた数だけになる（木を1本切るたびに、立てる床が足し算で増える）。だから最短手数の3倍には届かず、1.5倍以上にする（2026-12-15 の5つのステージで、ステージ1 17÷9手≒1.9、2 30÷13手≒2.3、3 42÷15手＝2.8、4 39÷16手≒2.4、5 42÷17手≒2.5）。',
+      // 行き止まりの道（木の無い、どこへも通じない床）は壁にした。寄り道の木を置かないステージ1・2は1本道なので、遊べる形は最短手数の3倍に届かない
+      minStatesRatio:1.5,minStatesRatioWhy:'切れる木は、切ると道が1つ開くだけの仕掛けで、寄り道の木（切ると行き止まりの分かれ道に入れる木）を置かないステージは1本道になる。どこへも通じない床は壁にしたので、遊べる形は、切った木の数ごとに「そこまでに立てる床」を足し合わせた数だけになり（木を1本切るたびに、立てる床が足し算で増える）、最短手数の3倍に届かない。寄り道の木を置かないのは、木の使い方を覚えるステージ1・2（2026-12-15 の作り直しで、ステージ1 17÷9手≒1.9、2 46÷17手≒2.7。寄り道の木を置いたステージ3〜5は 130÷25手＝5.2、333÷29手≒11.5、491÷33手≒14.9 で3倍を超える。同じ日の見直しで寄り道を曲がった分かれ道にした後の数）。だから1.5倍以上にする（前からの値のまま）。',
       custom(l,T) {
       l.trees.forEach(t=>T.assert(neighbors(t.x,t.y).filter(p=>floor(l,p.x,p.y)).length>=2,'木を切っても道がつながりません'));
-      // メモの置き方（2026-12-15 5つのステージで足した）：切る木は2〜4本。1本で幅1マスの通路をふさぐ（通れる隣は、向かい合う2マスだけ）
-      T.assert(l.trees.length>=2&&l.trees.length<=4,'切る木は2〜4本にします');
-      l.trees.forEach(t=>{
-        const open=K.ORDER.filter(d=>floor(l,t.x+K.DIRS[d][0],t.y+K.DIRS[d][1])),[a,b]=open.map(d=>K.DIRS[d]);
-        T.assert(open.length===2&&a[0]===-b[0]&&a[1]===-b[1],'木は幅1マスの通路に置きます（通れる隣は向かい合う2マスだけ）');
-      });
+      // メモの置き方：1本で幅1マスの通路をふさぐ（通れる隣は2マスだけ）。木の数は2〜10本
+      //   2026-12-15 寄り道を足して広げた：前は「木2〜4本・通れる隣は向かい合う2マスだけ」。木4本までだと要る木が足りず段2で止まり（ステージ5は
+      //   要る木8本と寄り道の木2本で10本）、切り株の上で曲がって次の木を切る形（曲がり角に2本続く木）も作れないため。
+      //   曲がり角の木も1本で幅1マスの通路をふさぐので、メモの置き方のまま。寄り道の木（切ると、曲がりながら3マス以上続く行き止まりの分かれ道に入れる木）も同じ置き方
+      //   2026-12-15 見直し：寄り道の先は前は1マスで、ひと目で行き止まりと分かったので、曲がって出口へ向かって見える3マス以上の分かれ道にした
+      T.assert(l.trees.length>=2&&l.trees.length<=10,'切る木は2〜10本にします');
+      l.trees.forEach(t=>T.assert(neighbors(t.x,t.y).filter(p=>floor(l,p.x,p.y)).length===2,'木は幅1マスの通路に置きます（通れる隣は2マスだけ）'));
       return [];
     }},
     draw(R,l,s,anim) {
@@ -1804,7 +1853,7 @@ const point=(x,y)=>x+','+y;
       "#..###...#",
       "##########"
     ],
-    "hint": "光る床に歩いて乗ると、別の部屋の同じ色の床へ移るよ。一度降りて、また乗ると元の床へ戻る。どの床がどの部屋へつながるか、たどってから進もう。",
+    "hint": "光る床に歩いて乗ると、別の部屋の同じ色の床へ移るよ。一度降りて、また乗ると元の床へ戻る。どの床がどの部屋へつながるか、乗って確かめながら進もう。",
     "harder": "部屋を5つにし（ワープ4回）、さらに、出口からまっすぐの距離で遠い部屋へ移るワープを通らないと着かない。"
   },
   {
@@ -1899,6 +1948,202 @@ const point=(x,y)=>x+','+y;
       c.restore();
     }};
   K.register(mod);
+  // 寄り道あり版（2026-12-15 本人「二つ作って見せて。実際にやって決める」）。動き・置き方の決まり・試験は今の版と同じ物を使い、
+  //   行かなくてよい部屋へのワープ（寄り道。土台の detours）を置いた5つを、別の仕掛けとして並べる。遊び比べて、どちらにするか本人が決める。
+  //   作った道具：tools/w1-6b-five-*.cjs（メモ「W1-6 ワープ床の部屋」の節「2026-12-15 寄り道あり版の5つ」）
+  //   IDを w1-6-b（同じジムの別の版。core.js の register）にしたのは、「node check.cjs w1-6」「node 難しさ/measure.cjs w1-6」で今の版と一緒に試験・測れるようにするため
+  const levelsB=[
+  {
+    "id": "s1",
+    "name": "ステージ1",
+    "map": [
+      "#####",
+      "##a.#",
+      "##..#",
+      "###G#",
+      "#####",
+      "##.b#",
+      "#c..#",
+      "#####",
+      "#b.a#",
+      "#S.##",
+      "#####",
+      "#..##",
+      "#c.##",
+      "#####"
+    ],
+    "detours": [
+      "p1",
+      "p2"
+    ],
+    "detoursWhy": "b・c は、行き止まりの分かれ道（2部屋）の床（行っても、乗り直して戻れる）。どの床に乗るかを遊ぶ人に選ばせるために置く（2026-12-15 寄り道あり版）",
+    "hint": "光る床に歩いて乗ると、別の部屋の同じ色の床へ移るよ。一度降りて、また乗ると元の床へ戻る。どこへ着くかは乗ってみると分かる。行き止まりなら、来た床に乗り直して戻ろう。"
+  },
+  {
+    "id": "s2",
+    "name": "ステージ2",
+    "map": [
+      "#####",
+      "#c.d#",
+      "#..##",
+      "#...#",
+      "#####",
+      "#c#b#",
+      "#...#",
+      "#a..#",
+      "#####",
+      "###S#",
+      "##..#",
+      "#...#",
+      "#.a.#",
+      "#####",
+      "#d..#",
+      "#...#",
+      "#..##",
+      "#####",
+      "#b.##",
+      "#.G##",
+      "#####"
+    ],
+    "detours": [
+      "p2",
+      "p3"
+    ],
+    "detoursWhy": "c・d は、行き止まりの分かれ道（2部屋）の床（行っても、乗り直して戻れる）。どの床に乗るかを遊ぶ人に選ばせるために置く（2026-12-15 寄り道あり版）",
+    "hint": "光る床に歩いて乗ると、別の部屋の同じ色の床へ移るよ。一度降りて、また乗ると元の床へ戻る。着いた部屋に床がいくつもあったら、どれを試したか覚えておこう。",
+    "harder": "ワープを2回にし、ワープで着いた部屋でも、来た床のほかの2つの床から選ぶ。寄り道（外れの分かれ道）は1本で、2部屋続く行き止まり。"
+  },
+  {
+    "id": "s3",
+    "name": "ステージ3",
+    "map": [
+      "#####",
+      "#a.b#",
+      "#..##",
+      "#.d##",
+      "#####",
+      "##.##",
+      "#..S#",
+      "#a..#",
+      "#####",
+      "#c.##",
+      "#..##",
+      "#.G##",
+      "#####",
+      "##e.#",
+      "#...#",
+      "#d..#",
+      "#####",
+      "#b.##",
+      "#...#",
+      "#e.c#",
+      "#####"
+    ],
+    "detours": [
+      "p1",
+      "p3",
+      "p4"
+    ],
+    "detoursWhy": "b は出口への近道、d・e は遠回りの道（どちらの道でも出口へ着けるので、1組ずつ使えなくしても解ける）。どの床に乗るかを遊ぶ人に選ばせるために置く（2026-12-15 寄り道あり版）",
+    "hint": "光る床に歩いて乗ると、別の部屋の同じ色の床へ移るよ。一度降りて、また乗ると元の床へ戻る。どの部屋から、どの色の床で来たかを覚えておこう。",
+    "harder": "ワープを3回にし、出口への道を2つにした（近道と、1部屋寄る遠回りの道）。寄り道（外れの分かれ道）は1本だが、その両はしの2つの部屋で、どの床に乗るかを選ぶ。"
+  },
+  {
+    "id": "s4",
+    "name": "ステージ4",
+    "map": [
+      "######",
+      "##.#e#",
+      "##...#",
+      "##.f.#",
+      "######",
+      "#..###",
+      "#f.###",
+      "######",
+      "##...#",
+      "##.a.#",
+      "####S#",
+      "######",
+      "###.d#",
+      "###G.#",
+      "######",
+      "#g.h##",
+      "##..##",
+      "######",
+      "###b##",
+      "##...#",
+      "##a.h#",
+      "######",
+      "###..#",
+      "#g..c#",
+      "#....#",
+      "#.b###",
+      "######",
+      "#e####",
+      "#...c#",
+      "#.d..#",
+      "######"
+    ],
+    "detours": [
+      "p1",
+      "p4",
+      "p5",
+      "p6",
+      "p7"
+    ],
+    "detoursWhy": "e・f は、行き止まりの分かれ道（2部屋）の床（行っても、乗り直して戻れる）。b は出口への近道、g・h は遠回りの道（どちらの道でも出口へ着けるので、1組ずつ使えなくしても解ける）。どの床に乗るかを遊ぶ人に選ばせるために置く（2026-12-15 寄り道あり版）",
+    "hint": "光る床に歩いて乗ると、別の部屋の同じ色の床へ移るよ。一度降りて、また乗ると元の床へ戻る。行き止まりから戻る時は、来た時と逆の順に床へ乗り直そう。",
+    "harder": "ワープを4回にし、遠回りの道と2部屋続く行き止まりの、寄り道（外れの分かれ道）2本を両方置いた。どの床に乗るかを選ぶ部屋は3つ。"
+  },
+  {
+    "id": "s5",
+    "name": "ステージ5",
+    "map": [
+      "######",
+      "##a.##",
+      "#...##",
+      "#....#",
+      "#f#b.#",
+      "######",
+      "####g#",
+      "#....#",
+      "#d.e.#",
+      "######",
+      "#c####",
+      "#...h#",
+      "#d...#",
+      "######",
+      "##.c##",
+      "#...##",
+      "#i..b#",
+      "######",
+      "##f.i#",
+      "###..#",
+      "######",
+      "###.S#",
+      "##a..#",
+      "######",
+      "##...#",
+      "#g.h.#",
+      "######",
+      "#G.###",
+      "#..e##",
+      "######"
+    ],
+    "detours": [
+      "p1",
+      "p3",
+      "p5",
+      "p6",
+      "p7",
+      "p8"
+    ],
+    "detoursWhy": "b・d は出口への近道、f・g・h・i は遠回りの道（どちらの道でも出口へ着けるので、1組ずつ使えなくしても解ける）。どの床に乗るかを遊ぶ人に選ばせるために置く（2026-12-15 寄り道あり版）",
+    "hint": "光る床に歩いて乗ると、別の部屋の同じ色の床へ移るよ。一度降りて、また乗ると元の床へ戻る。部屋が多いので、どの部屋でどの色に乗ったか覚えながら進もう。",
+    "harder": "ワープを5回にし、遠回りの道を2本にした（寄り道（外れの分かれ道）2本）。どの床に乗るかを選ぶ部屋は4つ。"
+  }
+];
+  K.register({...mod,id:'w1-6-b',variant:'寄り道あり',title:'ワープ床の部屋（寄り道あり）',levels:levelsB});
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
 
 (function(K) {
@@ -10132,7 +10377,7 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
   };K.register(mod);
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
 </script>
-<script>window.KARAKURI_STAGES={"w1-1/s1":{"grade":1,"par":6},"w1-1/s2":{"grade":2,"par":10},"w1-1/s3":{"grade":3,"par":11},"w1-1/s4":{"grade":4,"par":12},"w1-1/s5":{"grade":5,"par":16},"w1-2/s1":{"grade":1,"par":6},"w1-2/s2":{"grade":2,"par":10},"w1-2/s3":{"grade":3,"par":11},"w1-2/s4":{"grade":4,"par":13},"w1-2/s5":{"grade":5,"par":16},"w1-3/s1":{"grade":1,"par":8},"w1-3/s2":{"grade":2,"par":10},"w1-3/s3":{"grade":3,"par":11},"w1-3/s4":{"grade":4,"par":12},"w1-3/s5":{"grade":5,"par":13},"w1-4/s1":{"grade":1,"par":9},"w1-4/s2":{"grade":1,"par":13},"w1-4/s3":{"grade":2,"par":15},"w1-4/s4":{"grade":2,"par":16},"w1-4/s5":{"grade":2,"par":17},"w1-5/s1":{"grade":1,"par":6},"w1-5/s2":{"grade":2,"par":10},"w1-5/s3":{"grade":3,"par":12},"w1-5/s4":{"grade":4,"par":13},"w1-5/s5":{"grade":5,"par":17},"w1-6/s1":{"grade":1,"par":6},"w1-6/s2":{"grade":2,"par":10},"w1-6/s3":{"grade":3,"par":15},"w1-6/s4":{"grade":4,"par":21},"w1-6/s5":{"grade":5,"par":26},"w1-7/s1":{"grade":1,"par":6},"w1-7/s2":{"grade":2,"par":10},"w1-7/s3":{"grade":3,"par":11},"w1-7/s4":{"grade":4,"par":12},"w1-7/s5":{"grade":5,"par":13},"w1-8/s1":{"grade":1,"par":6},"w1-8/s2":{"grade":2,"par":10},"w1-8/s3":{"grade":3,"par":11},"w1-8/s4":{"grade":4,"par":12},"w1-8/s5":{"grade":5,"par":15},"w2-1/basic":{"grade":2,"par":6},"w2-1/hard":{"grade":3,"par":15},"w2-2/basic":{"grade":2,"par":8},"w2-2/hard":{"grade":5,"par":10},"w2-3/basic":{"grade":1,"par":8},"w2-3/hard":{"grade":1,"par":18},"w2-4/basic":{"grade":3,"par":8},"w2-4/hard":{"grade":4,"par":15},"w2-5/basic":{"grade":1,"par":6},"w2-5/hard":{"grade":3,"par":10},"w2-6/basic":{"grade":3,"par":9},"w2-6/hard":{"grade":5,"par":19},"w2-7/basic":{"grade":4,"par":12},"w2-7/hard":{"grade":5,"par":22},"w2-8/basic":{"grade":2,"par":6},"w2-8/hard":{"grade":4,"par":13},"w3-1/basic":{"grade":1,"par":6},"w3-1/hard":{"grade":1,"par":10},"w3-2/basic":{"grade":1,"par":6},"w3-2/hard":{"grade":1,"par":10},"w3-3/basic":{"grade":1,"par":10},"w3-3/hard":{"grade":1,"par":12},"w3-4/basic":{"grade":1,"par":6},"w3-4/hard":{"grade":3,"par":14},"w3-5/basic":{"grade":2,"par":6},"w3-5/hard":{"grade":3,"par":14},"w3-6/basic":{"grade":4,"par":10},"w3-6/hard":{"grade":5,"par":24},"w3-7/basic":{"grade":1,"par":9},"w3-7/hard":{"grade":3,"par":15},"w3-8/basic":{"grade":5,"par":7},"w3-8/hard":{"grade":5,"par":19},"w4-1/basic":{"grade":2,"par":10},"w4-1/hard":{"grade":3,"par":19},"w4-2/basic":{"grade":2,"par":19},"w4-2/hard":{"grade":2,"par":25},"w4-3/basic":{"grade":1,"par":8},"w4-3/hard":{"grade":4,"par":15},"w4-4/basic":{"grade":2,"par":15},"w4-4/hard":{"grade":2,"par":20},"w4-5/basic":{"grade":1,"par":8},"w4-5/hard":{"grade":3,"par":15},"w4-6/basic":{"grade":1,"par":6},"w4-6/hard":{"grade":2,"par":10},"w4-7/basic":{"grade":2,"par":6},"w4-7/hard":{"grade":3,"par":10},"w4-8/basic":{"grade":2,"par":11},"w4-8/hard":{"grade":4,"par":16},"w5-1/basic":{"grade":1,"par":8},"w5-1/hard":{"grade":2,"par":21},"w5-2/basic":{"grade":1,"par":9},"w5-2/hard":{"grade":2,"par":17},"w5-3/basic":{"grade":2,"par":9},"w5-3/hard":{"grade":4,"par":15},"w5-4/basic":{"grade":4,"par":7},"w5-4/hard":{"grade":4,"par":16},"w5-5/basic":{"grade":2,"par":9},"w5-5/hard":{"grade":2,"par":13},"w5-6/basic":{"grade":2,"par":7},"w5-6/hard":{"grade":3,"par":13},"w5-7/basic":{"grade":4,"par":10},"w5-7/hard":{"grade":5,"par":23},"w5-8/basic":{"grade":2,"par":23},"w5-8/hard":{"grade":4,"par":41},"w6-1/basic":{"grade":1,"par":13},"w6-1/hard":{"grade":2,"par":19},"w6-2/basic":{"grade":3,"par":8},"w6-2/hard":{"grade":4,"par":12},"w6-3/basic":{"grade":2,"par":8},"w6-3/hard":{"grade":2,"par":11},"w6-4/basic":{"grade":3,"par":9},"w6-4/hard":{"grade":4,"par":12},"w6-5/basic":{"grade":2,"par":7},"w6-5/hard":{"grade":2,"par":10},"w6-6/basic":{"grade":1,"par":11},"w6-6/hard":{"grade":2,"par":15},"w6-7/basic":{"grade":1,"par":6},"w6-7/hard":{"grade":4,"par":18},"w6-8/basic":{"grade":1,"par":6},"w6-8/hard":{"grade":3,"par":16},"w7-1/basic":{"grade":1,"par":8},"w7-1/hard":{"grade":1,"par":14},"w7-2/basic":{"grade":3,"par":14},"w7-2/hard":{"grade":4,"par":16},"w7-3/basic":{"grade":4,"par":23},"w7-3/hard":{"grade":4,"par":24},"w7-4/basic":{"grade":2,"par":10},"w7-4/hard":{"grade":4,"par":13},"w7-5/basic":{"grade":3,"par":6},"w7-5/hard":{"grade":5,"par":12},"w7-6/basic":{"grade":2,"par":11},"w7-6/hard":{"grade":2,"par":13},"w7-7/basic":{"grade":2,"par":14},"w7-7/hard":{"grade":3,"par":15},"w7-8/basic":{"grade":2,"par":12},"w7-8/hard":{"grade":5,"par":31},"w8-1/basic":{"grade":5,"par":18},"w8-1/hard":{"grade":5,"par":21},"w8-2/basic":{"grade":2,"par":14},"w8-2/hard":{"grade":3,"par":20},"w8-3/basic":{"grade":4,"par":14},"w8-3/hard":{"grade":5,"par":23},"w8-4/basic":{"grade":2,"par":6},"w8-4/hard":{"grade":4,"par":11},"w8-5/basic":{"grade":1,"par":7},"w8-5/hard":{"grade":2,"par":11},"w8-6/basic":{"grade":2,"par":10},"w8-6/hard":{"grade":3,"par":15},"w8-7/basic":{"grade":4,"par":11},"w8-7/hard":{"grade":5,"par":13},"w8-8/basic":{"grade":2,"par":11},"w8-8/hard":{"grade":3,"par":22},"w9-1/basic":{"grade":2,"par":8},"w9-1/hard":{"grade":3,"par":11},"w9-2/basic":{"grade":1,"par":9},"w9-2/hard":{"grade":2,"par":15},"w9-3/basic":{"grade":1,"par":12},"w9-3/hard":{"grade":1,"par":13},"w9-4/basic":{"grade":5,"par":8},"w9-4/hard":{"grade":5,"par":13},"w9-5/basic":{"grade":3,"par":13},"w9-5/hard":{"grade":3,"par":15},"w9-6/basic":{"grade":4,"par":6},"w9-6/hard":{"grade":5,"par":12},"w9-7/basic":{"grade":3,"par":6},"w9-7/hard":{"grade":5,"par":13},"w9-8/basic":{"grade":3,"par":6},"w9-8/hard":{"grade":5,"par":13}};
+<script>window.KARAKURI_STAGES={"w1-1/s1":{"grade":1,"par":6},"w1-1/s2":{"grade":2,"par":10},"w1-1/s3":{"grade":3,"par":11},"w1-1/s4":{"grade":4,"par":12},"w1-1/s5":{"grade":5,"par":16},"w1-2/s1":{"grade":1,"par":6},"w1-2/s2":{"grade":2,"par":10},"w1-2/s3":{"grade":3,"par":11},"w1-2/s4":{"grade":4,"par":13},"w1-2/s5":{"grade":5,"par":16},"w1-3/s1":{"grade":1,"par":8},"w1-3/s2":{"grade":2,"par":10},"w1-3/s3":{"grade":3,"par":11},"w1-3/s4":{"grade":4,"par":12},"w1-3/s5":{"grade":5,"par":13},"w1-4/s1":{"grade":1,"par":9},"w1-4/s2":{"grade":2,"par":17},"w1-4/s3":{"grade":3,"par":25},"w1-4/s4":{"grade":4,"par":29},"w1-4/s5":{"grade":5,"par":33},"w1-5/s1":{"grade":1,"par":6},"w1-5/s2":{"grade":2,"par":10},"w1-5/s3":{"grade":3,"par":12},"w1-5/s4":{"grade":4,"par":13},"w1-5/s5":{"grade":5,"par":17},"w1-6/s1":{"grade":1,"par":6},"w1-6/s2":{"grade":2,"par":10},"w1-6/s3":{"grade":3,"par":15},"w1-6/s4":{"grade":4,"par":21},"w1-6/s5":{"grade":5,"par":26},"w1-6-b/s1":{"grade":1,"par":6},"w1-6-b/s2":{"grade":2,"par":10},"w1-6-b/s3":{"grade":3,"par":12},"w1-6-b/s4":{"grade":4,"par":14},"w1-6-b/s5":{"grade":4,"par":17},"w1-7/s1":{"grade":1,"par":6},"w1-7/s2":{"grade":2,"par":10},"w1-7/s3":{"grade":3,"par":11},"w1-7/s4":{"grade":4,"par":12},"w1-7/s5":{"grade":5,"par":13},"w1-8/s1":{"grade":1,"par":6},"w1-8/s2":{"grade":2,"par":10},"w1-8/s3":{"grade":3,"par":11},"w1-8/s4":{"grade":4,"par":12},"w1-8/s5":{"grade":5,"par":15},"w2-1/basic":{"grade":2,"par":6},"w2-1/hard":{"grade":3,"par":15},"w2-2/basic":{"grade":2,"par":8},"w2-2/hard":{"grade":5,"par":10},"w2-3/basic":{"grade":1,"par":8},"w2-3/hard":{"grade":1,"par":18},"w2-4/basic":{"grade":3,"par":8},"w2-4/hard":{"grade":4,"par":15},"w2-5/basic":{"grade":1,"par":6},"w2-5/hard":{"grade":3,"par":10},"w2-6/basic":{"grade":3,"par":9},"w2-6/hard":{"grade":5,"par":19},"w2-7/basic":{"grade":4,"par":12},"w2-7/hard":{"grade":5,"par":22},"w2-8/basic":{"grade":2,"par":6},"w2-8/hard":{"grade":4,"par":13},"w3-1/basic":{"grade":1,"par":6},"w3-1/hard":{"grade":1,"par":10},"w3-2/basic":{"grade":1,"par":6},"w3-2/hard":{"grade":1,"par":10},"w3-3/basic":{"grade":1,"par":10},"w3-3/hard":{"grade":1,"par":12},"w3-4/basic":{"grade":1,"par":6},"w3-4/hard":{"grade":3,"par":14},"w3-5/basic":{"grade":2,"par":6},"w3-5/hard":{"grade":3,"par":14},"w3-6/basic":{"grade":4,"par":10},"w3-6/hard":{"grade":5,"par":24},"w3-7/basic":{"grade":1,"par":9},"w3-7/hard":{"grade":3,"par":15},"w3-8/basic":{"grade":5,"par":7},"w3-8/hard":{"grade":5,"par":19},"w4-1/basic":{"grade":2,"par":10},"w4-1/hard":{"grade":3,"par":19},"w4-2/basic":{"grade":2,"par":19},"w4-2/hard":{"grade":2,"par":25},"w4-3/basic":{"grade":1,"par":8},"w4-3/hard":{"grade":4,"par":15},"w4-4/basic":{"grade":2,"par":15},"w4-4/hard":{"grade":2,"par":20},"w4-5/basic":{"grade":1,"par":8},"w4-5/hard":{"grade":3,"par":15},"w4-6/basic":{"grade":1,"par":6},"w4-6/hard":{"grade":2,"par":10},"w4-7/basic":{"grade":2,"par":6},"w4-7/hard":{"grade":3,"par":10},"w4-8/basic":{"grade":2,"par":11},"w4-8/hard":{"grade":4,"par":16},"w5-1/basic":{"grade":1,"par":8},"w5-1/hard":{"grade":2,"par":21},"w5-2/basic":{"grade":1,"par":9},"w5-2/hard":{"grade":2,"par":17},"w5-3/basic":{"grade":2,"par":9},"w5-3/hard":{"grade":4,"par":15},"w5-4/basic":{"grade":4,"par":7},"w5-4/hard":{"grade":4,"par":16},"w5-5/basic":{"grade":2,"par":9},"w5-5/hard":{"grade":2,"par":13},"w5-6/basic":{"grade":2,"par":7},"w5-6/hard":{"grade":3,"par":13},"w5-7/basic":{"grade":4,"par":10},"w5-7/hard":{"grade":5,"par":23},"w5-8/basic":{"grade":2,"par":23},"w5-8/hard":{"grade":4,"par":41},"w6-1/basic":{"grade":1,"par":13},"w6-1/hard":{"grade":2,"par":19},"w6-2/basic":{"grade":3,"par":8},"w6-2/hard":{"grade":4,"par":12},"w6-3/basic":{"grade":2,"par":8},"w6-3/hard":{"grade":2,"par":11},"w6-4/basic":{"grade":3,"par":9},"w6-4/hard":{"grade":4,"par":12},"w6-5/basic":{"grade":2,"par":7},"w6-5/hard":{"grade":2,"par":10},"w6-6/basic":{"grade":1,"par":11},"w6-6/hard":{"grade":2,"par":15},"w6-7/basic":{"grade":1,"par":6},"w6-7/hard":{"grade":4,"par":18},"w6-8/basic":{"grade":1,"par":6},"w6-8/hard":{"grade":3,"par":16},"w7-1/basic":{"grade":1,"par":8},"w7-1/hard":{"grade":1,"par":14},"w7-2/basic":{"grade":3,"par":14},"w7-2/hard":{"grade":4,"par":16},"w7-3/basic":{"grade":4,"par":23},"w7-3/hard":{"grade":4,"par":24},"w7-4/basic":{"grade":2,"par":10},"w7-4/hard":{"grade":4,"par":13},"w7-5/basic":{"grade":3,"par":6},"w7-5/hard":{"grade":5,"par":12},"w7-6/basic":{"grade":2,"par":11},"w7-6/hard":{"grade":2,"par":13},"w7-7/basic":{"grade":2,"par":14},"w7-7/hard":{"grade":3,"par":15},"w7-8/basic":{"grade":2,"par":12},"w7-8/hard":{"grade":5,"par":31},"w8-1/basic":{"grade":5,"par":18},"w8-1/hard":{"grade":5,"par":21},"w8-2/basic":{"grade":2,"par":14},"w8-2/hard":{"grade":3,"par":20},"w8-3/basic":{"grade":4,"par":14},"w8-3/hard":{"grade":5,"par":23},"w8-4/basic":{"grade":2,"par":6},"w8-4/hard":{"grade":4,"par":11},"w8-5/basic":{"grade":1,"par":7},"w8-5/hard":{"grade":2,"par":11},"w8-6/basic":{"grade":2,"par":10},"w8-6/hard":{"grade":3,"par":15},"w8-7/basic":{"grade":4,"par":11},"w8-7/hard":{"grade":5,"par":13},"w8-8/basic":{"grade":2,"par":11},"w8-8/hard":{"grade":3,"par":22},"w9-1/basic":{"grade":2,"par":8},"w9-1/hard":{"grade":3,"par":11},"w9-2/basic":{"grade":1,"par":9},"w9-2/hard":{"grade":2,"par":15},"w9-3/basic":{"grade":1,"par":12},"w9-3/hard":{"grade":1,"par":13},"w9-4/basic":{"grade":5,"par":8},"w9-4/hard":{"grade":5,"par":13},"w9-5/basic":{"grade":3,"par":13},"w9-5/hard":{"grade":3,"par":15},"w9-6/basic":{"grade":4,"par":6},"w9-6/hard":{"grade":5,"par":12},"w9-7/basic":{"grade":3,"par":6},"w9-7/hard":{"grade":5,"par":13},"w9-8/basic":{"grade":3,"par":6},"w9-8/hard":{"grade":5,"par":13}};
 window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/basic":"136o95a","w1-2/hard":"gh38e4","w1-3/basic":"1bf4bk5","w1-3/hard":"1t0eict","w1-4/basic":"th2l6j","w1-4/hard":"8jxr9i","w1-5/basic":"127n5o9","w1-5/hard":"55l3ri","w1-6/basic":"13uyn2w","w1-6/hard":"k9ebo6","w1-7/basic":"1kg7zm4","w1-7/hard":"1w7ixbp","w1-8/basic":"1yek69c","w1-8/hard":"14ycm0r","w2-1/basic":"cpmkjq","w2-1/hard":"1nzagyz","w2-2/basic":"15sydiq","w2-2/hard":"1nnuqra","w2-3/basic":"5tza2k","w2-3/hard":"nd8i07","w2-4/basic":"ma69cb","w2-4/hard":"1y8hfta","w2-5/basic":"7nepa3","w2-5/hard":"ri4j2n","w2-6/basic":"132ngjz","w2-6/hard":"attvju","w2-7/basic":"164bjbk","w2-7/hard":"15wy584","w2-8/basic":"nf221s","w2-8/hard":"8fkfz8","w3-1/basic":"1ynqnkc","w3-1/hard":"1wzj262","w3-2/basic":"pf9adb","w3-2/hard":"1lunxtc","w3-3/basic":"rpg65b","w3-3/hard":"looxhy","w3-4/basic":"1nx9cex","w3-4/hard":"19hctui","w3-5/basic":"1njinki","w3-5/hard":"1jktm13","w3-6/basic":"1f7ywqe","w3-6/hard":"2kee03","w3-7/basic":"112zb0o","w3-7/hard":"1deqlr8","w3-8/basic":"1q5p7va","w3-8/hard":"1l7jrsy","w4-1/basic":"13v3kma","w4-1/hard":"1wkx9y9","w4-2/basic":"1lq3f1m","w4-2/hard":"1msg7p2","w4-3/basic":"1gk33ba","w4-3/hard":"4939gv","w4-4/basic":"1dd2ih0","w4-4/hard":"13vo047","w4-5/basic":"1lywixh","w4-5/hard":"1lr5w4w","w4-6/basic":"1ttg4sv","w4-6/hard":"431mqn","w4-7/basic":"mxekk3","w4-7/hard":"nhqln7","w4-8/basic":"f46zyb","w4-8/hard":"j7i1h","w5-1/basic":"692tbx","w5-1/hard":"1u3xnzd","w5-2/basic":"17xpjr7","w5-2/hard":"zlqjjh","w5-3/basic":"xmxvt","w5-3/hard":"1j3n5d9","w5-4/basic":"5ralt7","w5-4/hard":"xkbww9","w5-5/basic":"1txprby","w5-5/hard":"1573erq","w5-6/basic":"54miaz","w5-6/hard":"ma3t6e","w5-7/basic":"6j8f7u","w5-7/hard":"o10tjb","w5-8/basic":"ihxt80","w5-8/hard":"bw2kmd","w6-1/basic":"1p89n3n","w6-1/hard":"443nyo","w6-2/basic":"ggszf2","w6-2/hard":"4z3myp","w6-3/basic":"siopj6","w6-3/hard":"n0irgp","w6-4/basic":"piwn04","w6-4/hard":"eq7v13","w6-5/basic":"19sxxhu","w6-5/hard":"1ezqb2h","w6-6/basic":"92qbu4","w6-6/hard":"18v8xau","w6-7/basic":"1bwrf7m","w6-7/hard":"gp37t3","w6-8/basic":"1o5clv5","w6-8/hard":"1wuqe8s","w7-1/basic":"160fcm6","w7-1/hard":"2vtfyr","w7-2/basic":"7vt1w3","w7-2/hard":"bywcy4","w7-3/basic":"gip5c1","w7-3/hard":"18aj7h","w7-4/basic":"aff64k","w7-4/hard":"j80pih","w7-5/basic":"1arxe5y","w7-5/hard":"eggd5l","w7-6/basic":"tzy57s","w7-6/hard":"dt8voa","w7-7/basic":"1w1qc0e","w7-7/hard":"1go41mj","w7-8/basic":"1fkfi","w7-8/hard":"170105q","w8-1/basic":"5gh8i5","w8-1/hard":"1cx5xp2","w8-2/basic":"q25g4w","w8-2/hard":"p841cm","w8-3/basic":"bpu5ky","w8-3/hard":"a0pgp7","w8-4/basic":"6vjc46","w8-4/hard":"1b9i51v","w8-5/basic":"1w9dh2o","w8-5/hard":"foxyb1","w8-6/basic":"1wpgitl","w8-6/hard":"1i2vd9b","w8-7/basic":"1pi2aod","w8-7/hard":"1hf9bxf","w8-8/basic":"175dxpw","w8-8/hard":"75glbm","w9-1/basic":"77x5ji","w9-1/hard":"1wryo77","w9-2/basic":"15v02mp","w9-2/hard":"1l2rrnn","w9-3/basic":"ushb1i","w9-3/hard":"1opu0en","w9-4/basic":"fysib3","w9-4/hard":"1prtyr0","w9-5/basic":"1q1fp9r","w9-5/hard":"1eoxvmx","w9-6/basic":"1ltqbe8","w9-6/hard":"vb0pgq","w9-7/basic":"18domem","w9-7/hard":"7veaai","w9-8/basic":"1qm1drz","w9-8/hard":"1t98zo6"};</script>
 <script>window.KARAKURI_WORLD_NOTES={"1":"赤・緑／ファイアレッド","2":"金・銀","3":"ルビー・サファイア","4":"ダイヤモンド・パール","5":"ブラック・ホワイト","6":"ブラック2・ホワイト2","7":"X・Y","8":"ソード・シールド","9":"スカーレット・バイオレット"};</script>
 <script>
@@ -10180,9 +10425,15 @@ window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/bas
     const {mod:m, def:d} = LEVELS[i];
     const k = m.levels.indexOf(d);
     if (k > 0) return done(m, m.levels[k - 1]);
-    const gyms = K.mods.filter(x => x.world === m.world);
-    const prev = gyms[gyms.indexOf(m) - 1];
-    return !prev || done(prev, prev.levels[0]);
+    const prev = prevGyms(m);
+    return !prev.length || prev.some(p => done(p, p.levels[0]));
+  }
+  // ひとつ前のジム（同じジムの別の版も入れる）。どれかの1つ目をクリアすれば、次のジムがひらく。
+  //   同じジムの版どうしは、同じ前のジムでひらく（2026-12-15 ジム6の寄り道あり版）
+  function prevGyms(m) {
+    const before = K.mods.filter(x => x.world === m.world && x.stage < m.stage);
+    const last = Math.max(...before.map(x => x.stage));
+    return before.filter(x => x.stage === last);
   }
 
   const $ = id => document.getElementById(id);
@@ -12187,6 +12438,8 @@ window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/bas
     b.addEventListener('click',action);$('stageList').appendChild(b);
     return b;
   }
+  // ジムの名前。同じジムの別の版（core.js の register の variant）は「ジム6（寄り道あり）」のように版の名前を添える
+  const gymName = m => 'ジム'+m.stage+(m.variant?'（'+m.variant+'）':'');
   // むずかしさ（段1〜5）を ■ の数で見せる
   function gradeSpan(g) {
     const s=span('grade','むずかしさ ');
@@ -12209,16 +12462,16 @@ window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/bas
     const gyms=K.mods.filter(m=>m.world===selectionWorld);
     gyms.forEach((m,gi)=>{
       const head=document.createElement('div'); head.className='gym';
-      head.append(Object.assign(document.createElement('b'),{textContent:'ジム'+m.stage}),m.title);
+      head.append(Object.assign(document.createElement('b'),{textContent:'ジム'+m.stage}),m.title); // 版の名前は題に入っている
       const first=LEVELS.findIndex(e=>e.mod===m && e.def===m.levels[0]);
-      if(!isOpen(first)) head.append(span('lock','🔒 ジム'+gyms[gi-1].stage+'の「'+gyms[gi-1].levels[0].name+'」をクリアするとひらく'));
+      if(!isOpen(first)) { const p=prevGyms(m)[0]; head.append(span('lock','🔒 ジム'+p.stage+'の「'+p.levels[0].name+'」をクリアするとひらく')); }
       $('stageList').appendChild(head);
       for(const d of m.levels) {
         const index=LEVELS.findIndex(e=>e.mod===m && e.def===d);
         const open=isOpen(index), best=save.best[keyOf(m,d)];
         const b=menuButton('',()=>load(index),!open);
         b.className='stageRow';
-        b.setAttribute('aria-label','ジム'+m.stage+' '+d.name);
+        b.setAttribute('aria-label',gymName(m)+' '+d.name);
         b.append(span('name',d.name),gradeSpan(STAGES[keyOf(m,d)]?.grade),
           span('rec',!open?'🔒':best==null?'':best+'手 '+'★'.repeat(stars(best,parOf(index)))));
       }
