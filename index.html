@@ -357,10 +357,15 @@
         else if(!r.found) error(3,'外すと解けなくなる物は障害ではありません（要る仕掛けにする）: '+o);
         else if(r.moves>=sol.moves) error(3,'外しても最短手数が変わらない障害（意味の無い所に置かない）: '+o);
       }
-      // 8: 迷いどころがある（1手や一本道で終わらない）。基本は6手以上、難しくは10手以上。
+      // ジムの中の何番目のステージか。2つ目から（「難しく」・ステージ2〜）は、1つ前のステージとくらべる（試験7）。
+      //   ジムのステージが「基本」「難しく」の2つの時は、今までどおり難しくを基本とくらべる。
+      //   ジムに入っていない定義を渡した時（土台の試験）は、id が hard なら基本とくらべる
+      const index=mod.levels.findIndex(d=>d.id===def.id);
+      const later=index>0 || (index<0 && def.id==='hard');
+      // 8: 迷いどころがある（1手や一本道で終わらない）。1つ目のステージ（基本）は6手以上、2つ目から（難しく）は10手以上。
       //    遊べる形の数が最短手数の3倍以上（別の道・まちがえる道がある）
       if(sol.found) {
-        const minMoves=checks.minMoves ?? (def.id==='hard'?10:6), ratio=checks.minStatesRatio ?? 3;
+        const minMoves=checks.minMoves ?? (later?10:6), ratio=checks.minStatesRatio ?? 3;
         if(checks.minMoves!=null && !checks.minMovesWhy?.trim()) error(8,'最短手数の下限を変える理由がありません');
         if(checks.minStatesRatio!=null && !checks.minStatesRatioWhy?.trim()) error(8,'遊べる形の下限を変える理由がありません');
         if(sol.moves<minMoves) error(8,'最短 '+sol.moves+' 手で終わります（'+minMoves+' 手以上にする）');
@@ -373,15 +378,17 @@
         const T={assert:(ok,msg)=>{if(!ok) error(3,msg || 'custom の条件に合いません');}};
         for(const msg of checks.custom(level,T) || []) error(3,msg);
       }
-      if(def.id==='hard') {
-        const basic=mod.levels.find(d=>d.id==='basic');
+      // 7: 2つ目からのステージは、どう難しくしたかの説明があり、1つ前のステージより手数か仕掛けが多い
+      if(later) {
+        const prev=index>0?mod.levels[index-1]:mod.levels.find(d=>d.id==='basic');
+        const prevName=prev?.name || '基本';
         if(!def.harder?.trim()) error(7,'難しくした説明がありません');
-        if(!basic) error(7,'基本がありません');
+        if(!prev) error(7,'1つ前のステージ（基本）がありません');
         else {
-          const base=mod.parse(basic), s=solve(mod,base,{limit});
+          const base=mod.parse(prev), s=solve(mod,base,{limit});
           metrics.basicMoves=s.moves;
-          if(s.limited || !s.found) error(7,'基本の最短手数を確かめきれません');
-          else if(!(sol.moves>s.moves || ids.length>mod.instances(base).length)) error(7,'基本より手数か仕掛けを増やしてください');
+          if(s.limited || !s.found) error(7,prevName+'の最短手数を確かめきれません');
+          else if(!(sol.moves>s.moves || ids.length>mod.instances(base).length)) error(7,prevName+'より手数か仕掛けを増やしてください');
         }
       }
     } catch(e) { error(0,e.message); }
@@ -625,15 +632,18 @@ const point=(x,y)=>x+','+y;
     T.deepEqual([r.state.px,r.state.ax],[2,6],'左右だけ逆');
     T.deepEqual([step(L,s,'N').state.py,step(L,s,'N').state.ay],[2,2],'上下は同じ');
     T.strictEqual(step(L,s,'W'),null,'両方が止まる');
+    // 自分が壁で止まる時は、相棒の前が空いていても、どちらも動かない（2026-12-15 本人：自分が動いていないのに相棒だけ動くのはおかしい）
     const ownWall={...s,px:3};
-    T.deepEqual([step(L,ownWall,'E').state.px,step(L,ownWall,'E').state.ax],[3,6],'自分だけ停止');
+    T.strictEqual(step(L,ownWall,'E'),null,'自分が壁で止まると、相棒も動かない');
     const palWall={...s,ax:5};
     T.deepEqual([step(L,palWall,'E').state.px,step(L,palWall,'E').state.ax],[2,5],'相棒だけ停止');
-    const half={...s,px:1,py:1,ax:7,ay:2};
+    T.deepEqual(step(L,palWall,'E').used,['pal'],'相棒だけ止まった手は、仕掛けを使った手');
+    T.deepEqual(step(L,s,'E').used,[],'2人とも動いた手は、仕掛けを使っていない');
+    const half={...s,px:1,py:2,ax:7,ay:1};
     T.assert(!mod.isGoal(L,half),'1人だけでは成功しない');
-    T.assert(mod.isGoal(L,step(L,half,'N').state),'片方を止めて合流できる');
+    T.assert(mod.isGoal(L,step(L,half,'N').state),'相棒を壁で止めて合流できる');
     T.strictEqual(step(L,step(L,half,'N').state,'S'),null,'成功後は動かない');
-    T.strictEqual(step(L,half,'S').state.py,2,'先に着いても固定しない');
+    T.strictEqual(step(L,half,'S').state.ay,2,'先に着いても固定しない');
     T.deepEqual(mod.initial(L),s,'やり直しで両方を戻す');
     const b=step(L,s,'E',{blocked:new Set(['pal'])});
     T.strictEqual(b.state.ax,s.ax,'無効な相棒は固定');
@@ -679,16 +689,21 @@ const point=(x,y)=>x+','+y;
     l.right=[...distances(l,new Set(),l.pal).keys()];
     if(l.left.some(k=>l.right.includes(k))||!l.left.includes(point(l.goal.x,l.goal.y))||!l.right.includes(point(l.palGoal.x,l.palGoal.y))) throw Error('2つの区画を分け、各出口につないでください');
     if(equal(l.pal,l.palGoal)) throw Error('相棒を出口に置かないでください');
+    // 相棒の区画の左の仕切り（右上の小さな表示は、ここから右を描く）
+    const leftMax=Math.max(...l.left.map(k=>+k.split(',')[0])),rightMin=Math.min(...l.right.map(k=>+k.split(',')[0]));
+    if(leftMax>=rightMin) throw Error('相棒の区画は、自分の区画より右に置いてください');
+    l.divider=rightMin-1;
     return l;
   }
   function step(l,s,d,ctx={blocked:new Set()}) {
     if(!K.DIRS[d]||mod.isGoal(l,s)) return null;
     const [dx,dy]=K.DIRS[d],active=!ctx.blocked?.has('pal');
-    const own=l.left.includes(point(s.px+dx,s.py+dy)),pal=active&&l.right.includes(point(s.ax-dx,s.ay+dy));
-    if(!own&&!pal) return null;
-    // 使った＝片方だけ壁で止まり、2人の位置のずれが変わった手だけ（2人とも動いた手は、出口に乗っても数えない）
-    return {state:{px:s.px+(own?dx:0),py:s.py+(own?dy:0),ax:s.ax-(pal?dx:0),ay:s.ay+(pal?dy:0)},
-      used:active&&own!==pal?['pal']:[],solo:own!==pal};
+    // 自分が壁で止まる時は、どちらも動かない（相棒は、自分が動いた時だけ鏡写しに動こうとする。2026-12-15 本人が決めた）
+    if(!l.left.includes(point(s.px+dx,s.py+dy))) return null;
+    const pal=active&&l.right.includes(point(s.ax-dx,s.ay+dy));
+    // 使った＝相棒だけ壁で止まり、2人の位置のずれが変わった手だけ（2人とも動いた手は、出口に乗っても数えない）
+    return {state:{px:s.px+dx,py:s.py+dy,ax:s.ax-(pal?dx:0),ay:s.ay+(pal?dy:0)},
+      used:active&&!pal?['pal']:[],solo:!pal};
   }
   function alignment(l) {
     const sol=K.solve(mod,l);let s=mod.initial(l),solo=0;
@@ -698,33 +713,76 @@ const point=(x,y)=>x+','+y;
   const mod={id:'w1-2',world:1,stage:2,title:'鏡写しに動く相棒',kind:'オリジナル',memo:'W1-2 鏡写しに動く相棒',view:{mode:'follow'},
     levels:[
   {
-    "id": "basic",
-    "name": "基本",
+    "id": "s1",
+    "name": "ステージ1",
     "map": [
       "#########",
-      "##.G#H..#",
-      "#.#.#..##",
-      "#...#...#",
-      "#..##...#",
-      "##.S#A#.#",
+      "#G..#####",
+      "###.#..H#",
+      "#S..#..##",
+      "##.###.A#",
       "#########"
     ],
-    "hint": "左右は反対、上下は同じに動くよ。壁で片方を止めて、2人とも出口に合わせよう。"
+    "hint": "左右は反対、上下は同じに動く。自分が壁に当たると2人とも止まる。相棒だけ壁に当たると自分だけ進み、2人の位置がずれる。2人とも出口の階段に乗せよう。"
   },
   {
-    "id": "hard",
-    "name": "難しく",
+    "id": "s2",
+    "name": "ステージ2",
     "map": [
       "#########",
-      "#.G.#H###",
-      "#...#.#.#",
-      "#..##.#.#",
-      "#.#.#.#.#",
-      "#..S#..A#",
+      "##.###H##",
+      "#.G###..#",
+      "#..S#...#",
+      "##..##A.#",
       "#########"
     ],
-    "hint": "左右は反対、上下は同じに動くよ。壁で片方を止めて、2人とも出口に合わせよう。",
-    "harder": "左右と上下のずれを、何度か片方だけ壁で止めて合わせ直す。"
+    "hint": "左右は反対、上下は同じに動く。自分が壁に当たると2人とも止まる。相棒だけ壁に当たると自分だけ進み、2人の位置がずれる。2人とも出口の階段に乗せよう。",
+    "harder": "横と縦の両方で、相棒を止めてずれを合わせる。"
+  },
+  {
+    "id": "s3",
+    "name": "ステージ3",
+    "map": [
+      "#########",
+      "######A##",
+      "#..#S#.##",
+      "##G..#..#",
+      "##..###.#",
+      "######.H#",
+      "#########"
+    ],
+    "hint": "左右は反対、上下は同じに動く。自分が壁に当たると2人とも止まる。相棒だけ壁に当たると自分だけ進み、2人の位置がずれる。2人とも出口の階段に乗せよう。",
+    "harder": "一度出口に乗ってから、もう片方のためにどく手が要る（まっすぐ出口へ向かうだけでは合わない）。"
+  },
+  {
+    "id": "s4",
+    "name": "ステージ4",
+    "map": [
+      "##########",
+      "#####.#H##",
+      "#####A#..#",
+      "#...#...##",
+      "#.SG######",
+      "##..######",
+      "##########"
+    ],
+    "hint": "左右は反対、上下は同じに動く。自分が壁に当たると2人とも止まる。相棒だけ壁に当たると自分だけ進み、2人の位置がずれる。2人とも出口の階段に乗せよう。",
+    "harder": "一度ずらしたずれを、反対側の壁でずらし直す手が要る。"
+  },
+  {
+    "id": "s5",
+    "name": "ステージ5",
+    "map": [
+      "#########",
+      "#.###H.A#",
+      "#S###.###",
+      "#...#...#",
+      "#.#.#####",
+      "#.G.#####",
+      "#########"
+    ],
+    "hint": "左右は反対、上下は同じに動く。自分が壁に当たると2人とも止まる。相棒だけ壁に当たると自分だけ進み、2人の位置がずれる。2人とも出口の階段に乗せよう。",
+    "harder": "反対側の壁でのずらし直しと、出口に一度乗ってからどく手の両方が要る。"
   }
 ],parse,
     initial:l=>({px:l.start.x,py:l.start.y,ax:l.pal.x,ay:l.pal.y}),step,key:s=>[s.px,s.py,s.ax,s.ay].join(','),
@@ -736,7 +794,8 @@ const point=(x,y)=>x+','+y;
       return null;
     },
     checks:{custom(l,T) {
-      T.assert(alignment(l)>=(l.def.id==='hard'?2:1),'片方だけ止める位置合わせが足りません');
+      // 1つ目のステージは相棒を1回以上、2つ目からは2回以上止める（段ごとの「複雑さの型」は tools/w1-2-five-check.cjs で確かめる）
+      T.assert(alignment(l)>=(mod.levels.findIndex(d=>d.id===l.def.id)>0?2:1),'片方だけ止める位置合わせが足りません');
       const synchronized={...mod,step(l,s,d,c) {const r=step(l,s,d,c);return r?.solo?null:r;}};
       T.assert(!K.solve(synchronized,l).found,'片方だけ動く手が無くても解けます');
       return [];
@@ -749,17 +808,20 @@ const point=(x,y)=>x+','+y;
       const pal=()=>{R.goal(l.palGoal.x,l.palGoal.y,R.now,0);R.partner(ax,ay,face,R.now);};
       pal();player(R);
       // 追従する画面から離れても、相棒の区画を右上で見られる。
-      const c=R.ctx,t=R.tile,scale=.39,left=Math.max(4,R.px+1.8),top=R.py-2.8;
-      c.save();c.fillStyle='#182c39';c.fillRect(left*t,top*t,1.98*t,2.8*t);
-      c.strokeStyle='#72b8c5';c.lineWidth=1;c.strokeRect(left*t,top*t,1.98*t,2.8*t);
-      c.translate((left-4*scale)*t,(top+.05)*t);c.scale(scale,scale);
-      for(let y=0;y<l.h;y++)for(let x=4;x<l.w;x++) {
+      //   区画の大きさに合わせて縮め（横2マス・縦2.8マスに収める）、自分の区画にかぶらず、画面の右の端からはみ出さない所に置く
+      const c=R.ctx,t=R.tile,x0=l.divider,cols=l.w-x0,rows=l.h;
+      const scale=Math.min(.39,1.95/cols,2.75/rows),bw=cols*scale+.03,bh=rows*scale+.05;
+      const left=Math.min(Math.max(x0,R.px+1.8),R.px+4.95-bw),top=R.py-2.8;
+      c.save();c.fillStyle='#182c39';c.fillRect(left*t,top*t,bw*t,bh*t);
+      c.strokeStyle='#72b8c5';c.lineWidth=1;c.strokeRect(left*t,top*t,bw*t,bh*t);
+      c.translate((left-x0*scale)*t,(top+.05)*t);c.scale(scale,scale);
+      for(let y=0;y<l.h;y++)for(let x=x0;x<l.w;x++) {
         if(l.walls[y][x])R.wall(x,y);else if(l.floors[y][x])R.floor(x,y);
       }
       pal();
       c.restore();
       c.fillStyle='#a8d0d8';c.font=(t*.23)+'px sans-serif';c.textAlign='center';
-      c.fillText('相棒の部屋',(left+.99)*t,(top-.12)*t);
+      c.fillText('相棒の部屋',(left+bw/2)*t,(top-.12)*t);
     }};
   K.register(mod);
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
@@ -9540,7 +9602,7 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
   };K.register(mod);
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
 </script>
-<script>window.KARAKURI_STAGES={"w1-1/basic":{"grade":1,"par":6},"w1-1/hard":{"grade":3,"par":11},"w1-2/basic":{"grade":1,"par":6},"w1-2/hard":{"grade":4,"par":12},"w1-3/basic":{"grade":1,"par":8},"w1-3/hard":{"grade":2,"par":10},"w1-4/basic":{"grade":1,"par":8},"w1-4/hard":{"grade":2,"par":14},"w1-5/basic":{"grade":2,"par":8},"w1-5/hard":{"grade":4,"par":14},"w1-6/basic":{"grade":1,"par":7},"w1-6/hard":{"grade":2,"par":10},"w1-7/basic":{"grade":4,"par":9},"w1-7/hard":{"grade":5,"par":13},"w1-8/basic":{"grade":2,"par":6},"w1-8/hard":{"grade":5,"par":13},"w2-1/basic":{"grade":2,"par":6},"w2-1/hard":{"grade":3,"par":15},"w2-2/basic":{"grade":2,"par":8},"w2-2/hard":{"grade":5,"par":10},"w2-3/basic":{"grade":1,"par":8},"w2-3/hard":{"grade":1,"par":18},"w2-4/basic":{"grade":3,"par":8},"w2-4/hard":{"grade":4,"par":15},"w2-5/basic":{"grade":1,"par":6},"w2-5/hard":{"grade":3,"par":10},"w2-6/basic":{"grade":3,"par":9},"w2-6/hard":{"grade":5,"par":19},"w2-7/basic":{"grade":4,"par":12},"w2-7/hard":{"grade":5,"par":22},"w2-8/basic":{"grade":2,"par":6},"w2-8/hard":{"grade":4,"par":13},"w3-1/basic":{"grade":1,"par":6},"w3-1/hard":{"grade":1,"par":10},"w3-2/basic":{"grade":1,"par":6},"w3-2/hard":{"grade":1,"par":10},"w3-3/basic":{"grade":1,"par":10},"w3-3/hard":{"grade":1,"par":12},"w3-4/basic":{"grade":1,"par":6},"w3-4/hard":{"grade":3,"par":14},"w3-5/basic":{"grade":2,"par":6},"w3-5/hard":{"grade":3,"par":14},"w3-6/basic":{"grade":4,"par":10},"w3-6/hard":{"grade":5,"par":24},"w3-7/basic":{"grade":1,"par":9},"w3-7/hard":{"grade":3,"par":15},"w3-8/basic":{"grade":5,"par":7},"w3-8/hard":{"grade":5,"par":19},"w4-1/basic":{"grade":2,"par":10},"w4-1/hard":{"grade":3,"par":19},"w4-2/basic":{"grade":2,"par":19},"w4-2/hard":{"grade":2,"par":25},"w4-3/basic":{"grade":1,"par":8},"w4-3/hard":{"grade":4,"par":15},"w4-4/basic":{"grade":2,"par":15},"w4-4/hard":{"grade":2,"par":20},"w4-5/basic":{"grade":1,"par":8},"w4-5/hard":{"grade":3,"par":15},"w4-6/basic":{"grade":1,"par":6},"w4-6/hard":{"grade":2,"par":10},"w4-7/basic":{"grade":2,"par":6},"w4-7/hard":{"grade":3,"par":10},"w4-8/basic":{"grade":2,"par":11},"w4-8/hard":{"grade":4,"par":16},"w5-1/basic":{"grade":1,"par":8},"w5-1/hard":{"grade":2,"par":21},"w5-2/basic":{"grade":1,"par":9},"w5-2/hard":{"grade":2,"par":17},"w5-3/basic":{"grade":2,"par":9},"w5-3/hard":{"grade":4,"par":15},"w5-4/basic":{"grade":4,"par":7},"w5-4/hard":{"grade":4,"par":16},"w5-5/basic":{"grade":2,"par":9},"w5-5/hard":{"grade":2,"par":13},"w5-6/basic":{"grade":2,"par":7},"w5-6/hard":{"grade":3,"par":13},"w5-7/basic":{"grade":4,"par":10},"w5-7/hard":{"grade":5,"par":23},"w5-8/basic":{"grade":2,"par":23},"w5-8/hard":{"grade":4,"par":41},"w6-1/basic":{"grade":1,"par":13},"w6-1/hard":{"grade":2,"par":19},"w6-2/basic":{"grade":3,"par":8},"w6-2/hard":{"grade":4,"par":12},"w6-3/basic":{"grade":2,"par":8},"w6-3/hard":{"grade":2,"par":11},"w6-4/basic":{"grade":3,"par":9},"w6-4/hard":{"grade":4,"par":12},"w6-5/basic":{"grade":2,"par":7},"w6-5/hard":{"grade":2,"par":10},"w6-6/basic":{"grade":1,"par":11},"w6-6/hard":{"grade":2,"par":15},"w6-7/basic":{"grade":1,"par":6},"w6-7/hard":{"grade":4,"par":18},"w6-8/basic":{"grade":1,"par":6},"w6-8/hard":{"grade":3,"par":16},"w7-1/basic":{"grade":1,"par":8},"w7-1/hard":{"grade":1,"par":14},"w7-2/basic":{"grade":3,"par":14},"w7-2/hard":{"grade":4,"par":16},"w7-3/basic":{"grade":4,"par":23},"w7-3/hard":{"grade":4,"par":24},"w7-4/basic":{"grade":2,"par":10},"w7-4/hard":{"grade":4,"par":13},"w7-5/basic":{"grade":3,"par":6},"w7-5/hard":{"grade":5,"par":12},"w7-6/basic":{"grade":2,"par":11},"w7-6/hard":{"grade":2,"par":13},"w7-7/basic":{"grade":2,"par":14},"w7-7/hard":{"grade":3,"par":15},"w7-8/basic":{"grade":2,"par":12},"w7-8/hard":{"grade":5,"par":31},"w8-1/basic":{"grade":5,"par":18},"w8-1/hard":{"grade":5,"par":21},"w8-2/basic":{"grade":2,"par":14},"w8-2/hard":{"grade":3,"par":20},"w8-3/basic":{"grade":4,"par":14},"w8-3/hard":{"grade":5,"par":23},"w8-4/basic":{"grade":2,"par":6},"w8-4/hard":{"grade":4,"par":11},"w8-5/basic":{"grade":1,"par":7},"w8-5/hard":{"grade":2,"par":11},"w8-6/basic":{"grade":2,"par":10},"w8-6/hard":{"grade":3,"par":15},"w8-7/basic":{"grade":4,"par":11},"w8-7/hard":{"grade":5,"par":13},"w8-8/basic":{"grade":2,"par":11},"w8-8/hard":{"grade":3,"par":22},"w9-1/basic":{"grade":2,"par":8},"w9-1/hard":{"grade":3,"par":11},"w9-2/basic":{"grade":1,"par":9},"w9-2/hard":{"grade":2,"par":15},"w9-3/basic":{"grade":1,"par":12},"w9-3/hard":{"grade":1,"par":13},"w9-4/basic":{"grade":5,"par":8},"w9-4/hard":{"grade":5,"par":13},"w9-5/basic":{"grade":3,"par":13},"w9-5/hard":{"grade":3,"par":15},"w9-6/basic":{"grade":4,"par":6},"w9-6/hard":{"grade":5,"par":12},"w9-7/basic":{"grade":3,"par":6},"w9-7/hard":{"grade":5,"par":13},"w9-8/basic":{"grade":3,"par":6},"w9-8/hard":{"grade":5,"par":13}};
+<script>window.KARAKURI_STAGES={"w1-1/basic":{"grade":1,"par":6},"w1-1/hard":{"grade":3,"par":11},"w1-2/s1":{"grade":1,"par":6},"w1-2/s2":{"grade":2,"par":10},"w1-2/s3":{"grade":3,"par":11},"w1-2/s4":{"grade":4,"par":13},"w1-2/s5":{"grade":5,"par":16},"w1-3/basic":{"grade":1,"par":8},"w1-3/hard":{"grade":2,"par":10},"w1-4/basic":{"grade":1,"par":8},"w1-4/hard":{"grade":2,"par":14},"w1-5/basic":{"grade":2,"par":8},"w1-5/hard":{"grade":4,"par":14},"w1-6/basic":{"grade":1,"par":7},"w1-6/hard":{"grade":2,"par":10},"w1-7/basic":{"grade":4,"par":9},"w1-7/hard":{"grade":5,"par":13},"w1-8/basic":{"grade":2,"par":6},"w1-8/hard":{"grade":5,"par":13},"w2-1/basic":{"grade":2,"par":6},"w2-1/hard":{"grade":3,"par":15},"w2-2/basic":{"grade":2,"par":8},"w2-2/hard":{"grade":5,"par":10},"w2-3/basic":{"grade":1,"par":8},"w2-3/hard":{"grade":1,"par":18},"w2-4/basic":{"grade":3,"par":8},"w2-4/hard":{"grade":4,"par":15},"w2-5/basic":{"grade":1,"par":6},"w2-5/hard":{"grade":3,"par":10},"w2-6/basic":{"grade":3,"par":9},"w2-6/hard":{"grade":5,"par":19},"w2-7/basic":{"grade":4,"par":12},"w2-7/hard":{"grade":5,"par":22},"w2-8/basic":{"grade":2,"par":6},"w2-8/hard":{"grade":4,"par":13},"w3-1/basic":{"grade":1,"par":6},"w3-1/hard":{"grade":1,"par":10},"w3-2/basic":{"grade":1,"par":6},"w3-2/hard":{"grade":1,"par":10},"w3-3/basic":{"grade":1,"par":10},"w3-3/hard":{"grade":1,"par":12},"w3-4/basic":{"grade":1,"par":6},"w3-4/hard":{"grade":3,"par":14},"w3-5/basic":{"grade":2,"par":6},"w3-5/hard":{"grade":3,"par":14},"w3-6/basic":{"grade":4,"par":10},"w3-6/hard":{"grade":5,"par":24},"w3-7/basic":{"grade":1,"par":9},"w3-7/hard":{"grade":3,"par":15},"w3-8/basic":{"grade":5,"par":7},"w3-8/hard":{"grade":5,"par":19},"w4-1/basic":{"grade":2,"par":10},"w4-1/hard":{"grade":3,"par":19},"w4-2/basic":{"grade":2,"par":19},"w4-2/hard":{"grade":2,"par":25},"w4-3/basic":{"grade":1,"par":8},"w4-3/hard":{"grade":4,"par":15},"w4-4/basic":{"grade":2,"par":15},"w4-4/hard":{"grade":2,"par":20},"w4-5/basic":{"grade":1,"par":8},"w4-5/hard":{"grade":3,"par":15},"w4-6/basic":{"grade":1,"par":6},"w4-6/hard":{"grade":2,"par":10},"w4-7/basic":{"grade":2,"par":6},"w4-7/hard":{"grade":3,"par":10},"w4-8/basic":{"grade":2,"par":11},"w4-8/hard":{"grade":4,"par":16},"w5-1/basic":{"grade":1,"par":8},"w5-1/hard":{"grade":2,"par":21},"w5-2/basic":{"grade":1,"par":9},"w5-2/hard":{"grade":2,"par":17},"w5-3/basic":{"grade":2,"par":9},"w5-3/hard":{"grade":4,"par":15},"w5-4/basic":{"grade":4,"par":7},"w5-4/hard":{"grade":4,"par":16},"w5-5/basic":{"grade":2,"par":9},"w5-5/hard":{"grade":2,"par":13},"w5-6/basic":{"grade":2,"par":7},"w5-6/hard":{"grade":3,"par":13},"w5-7/basic":{"grade":4,"par":10},"w5-7/hard":{"grade":5,"par":23},"w5-8/basic":{"grade":2,"par":23},"w5-8/hard":{"grade":4,"par":41},"w6-1/basic":{"grade":1,"par":13},"w6-1/hard":{"grade":2,"par":19},"w6-2/basic":{"grade":3,"par":8},"w6-2/hard":{"grade":4,"par":12},"w6-3/basic":{"grade":2,"par":8},"w6-3/hard":{"grade":2,"par":11},"w6-4/basic":{"grade":3,"par":9},"w6-4/hard":{"grade":4,"par":12},"w6-5/basic":{"grade":2,"par":7},"w6-5/hard":{"grade":2,"par":10},"w6-6/basic":{"grade":1,"par":11},"w6-6/hard":{"grade":2,"par":15},"w6-7/basic":{"grade":1,"par":6},"w6-7/hard":{"grade":4,"par":18},"w6-8/basic":{"grade":1,"par":6},"w6-8/hard":{"grade":3,"par":16},"w7-1/basic":{"grade":1,"par":8},"w7-1/hard":{"grade":1,"par":14},"w7-2/basic":{"grade":3,"par":14},"w7-2/hard":{"grade":4,"par":16},"w7-3/basic":{"grade":4,"par":23},"w7-3/hard":{"grade":4,"par":24},"w7-4/basic":{"grade":2,"par":10},"w7-4/hard":{"grade":4,"par":13},"w7-5/basic":{"grade":3,"par":6},"w7-5/hard":{"grade":5,"par":12},"w7-6/basic":{"grade":2,"par":11},"w7-6/hard":{"grade":2,"par":13},"w7-7/basic":{"grade":2,"par":14},"w7-7/hard":{"grade":3,"par":15},"w7-8/basic":{"grade":2,"par":12},"w7-8/hard":{"grade":5,"par":31},"w8-1/basic":{"grade":5,"par":18},"w8-1/hard":{"grade":5,"par":21},"w8-2/basic":{"grade":2,"par":14},"w8-2/hard":{"grade":3,"par":20},"w8-3/basic":{"grade":4,"par":14},"w8-3/hard":{"grade":5,"par":23},"w8-4/basic":{"grade":2,"par":6},"w8-4/hard":{"grade":4,"par":11},"w8-5/basic":{"grade":1,"par":7},"w8-5/hard":{"grade":2,"par":11},"w8-6/basic":{"grade":2,"par":10},"w8-6/hard":{"grade":3,"par":15},"w8-7/basic":{"grade":4,"par":11},"w8-7/hard":{"grade":5,"par":13},"w8-8/basic":{"grade":2,"par":11},"w8-8/hard":{"grade":3,"par":22},"w9-1/basic":{"grade":2,"par":8},"w9-1/hard":{"grade":3,"par":11},"w9-2/basic":{"grade":1,"par":9},"w9-2/hard":{"grade":2,"par":15},"w9-3/basic":{"grade":1,"par":12},"w9-3/hard":{"grade":1,"par":13},"w9-4/basic":{"grade":5,"par":8},"w9-4/hard":{"grade":5,"par":13},"w9-5/basic":{"grade":3,"par":13},"w9-5/hard":{"grade":3,"par":15},"w9-6/basic":{"grade":4,"par":6},"w9-6/hard":{"grade":5,"par":12},"w9-7/basic":{"grade":3,"par":6},"w9-7/hard":{"grade":5,"par":13},"w9-8/basic":{"grade":3,"par":6},"w9-8/hard":{"grade":5,"par":13}};
 window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/basic":"136o95a","w1-2/hard":"gh38e4","w1-3/basic":"1bf4bk5","w1-3/hard":"1t0eict","w1-4/basic":"th2l6j","w1-4/hard":"8jxr9i","w1-5/basic":"127n5o9","w1-5/hard":"55l3ri","w1-6/basic":"13uyn2w","w1-6/hard":"k9ebo6","w1-7/basic":"1kg7zm4","w1-7/hard":"1w7ixbp","w1-8/basic":"1yek69c","w1-8/hard":"14ycm0r","w2-1/basic":"cpmkjq","w2-1/hard":"1nzagyz","w2-2/basic":"15sydiq","w2-2/hard":"1nnuqra","w2-3/basic":"5tza2k","w2-3/hard":"nd8i07","w2-4/basic":"ma69cb","w2-4/hard":"1y8hfta","w2-5/basic":"7nepa3","w2-5/hard":"ri4j2n","w2-6/basic":"132ngjz","w2-6/hard":"attvju","w2-7/basic":"164bjbk","w2-7/hard":"15wy584","w2-8/basic":"nf221s","w2-8/hard":"8fkfz8","w3-1/basic":"1ynqnkc","w3-1/hard":"1wzj262","w3-2/basic":"pf9adb","w3-2/hard":"1lunxtc","w3-3/basic":"rpg65b","w3-3/hard":"looxhy","w3-4/basic":"1nx9cex","w3-4/hard":"19hctui","w3-5/basic":"1njinki","w3-5/hard":"1jktm13","w3-6/basic":"1f7ywqe","w3-6/hard":"2kee03","w3-7/basic":"112zb0o","w3-7/hard":"1deqlr8","w3-8/basic":"1q5p7va","w3-8/hard":"1l7jrsy","w4-1/basic":"13v3kma","w4-1/hard":"1wkx9y9","w4-2/basic":"1lq3f1m","w4-2/hard":"1msg7p2","w4-3/basic":"1gk33ba","w4-3/hard":"4939gv","w4-4/basic":"1dd2ih0","w4-4/hard":"13vo047","w4-5/basic":"1lywixh","w4-5/hard":"1lr5w4w","w4-6/basic":"1ttg4sv","w4-6/hard":"431mqn","w4-7/basic":"mxekk3","w4-7/hard":"nhqln7","w4-8/basic":"f46zyb","w4-8/hard":"j7i1h","w5-1/basic":"692tbx","w5-1/hard":"1u3xnzd","w5-2/basic":"17xpjr7","w5-2/hard":"zlqjjh","w5-3/basic":"xmxvt","w5-3/hard":"1j3n5d9","w5-4/basic":"5ralt7","w5-4/hard":"xkbww9","w5-5/basic":"1txprby","w5-5/hard":"1573erq","w5-6/basic":"54miaz","w5-6/hard":"ma3t6e","w5-7/basic":"6j8f7u","w5-7/hard":"o10tjb","w5-8/basic":"ihxt80","w5-8/hard":"bw2kmd","w6-1/basic":"1p89n3n","w6-1/hard":"443nyo","w6-2/basic":"ggszf2","w6-2/hard":"4z3myp","w6-3/basic":"siopj6","w6-3/hard":"n0irgp","w6-4/basic":"piwn04","w6-4/hard":"eq7v13","w6-5/basic":"19sxxhu","w6-5/hard":"1ezqb2h","w6-6/basic":"92qbu4","w6-6/hard":"18v8xau","w6-7/basic":"1bwrf7m","w6-7/hard":"gp37t3","w6-8/basic":"1o5clv5","w6-8/hard":"1wuqe8s","w7-1/basic":"160fcm6","w7-1/hard":"2vtfyr","w7-2/basic":"7vt1w3","w7-2/hard":"bywcy4","w7-3/basic":"gip5c1","w7-3/hard":"18aj7h","w7-4/basic":"aff64k","w7-4/hard":"j80pih","w7-5/basic":"1arxe5y","w7-5/hard":"eggd5l","w7-6/basic":"tzy57s","w7-6/hard":"dt8voa","w7-7/basic":"1w1qc0e","w7-7/hard":"1go41mj","w7-8/basic":"1fkfi","w7-8/hard":"170105q","w8-1/basic":"5gh8i5","w8-1/hard":"1cx5xp2","w8-2/basic":"q25g4w","w8-2/hard":"p841cm","w8-3/basic":"bpu5ky","w8-3/hard":"a0pgp7","w8-4/basic":"6vjc46","w8-4/hard":"1b9i51v","w8-5/basic":"1w9dh2o","w8-5/hard":"foxyb1","w8-6/basic":"1wpgitl","w8-6/hard":"1i2vd9b","w8-7/basic":"1pi2aod","w8-7/hard":"1hf9bxf","w8-8/basic":"175dxpw","w8-8/hard":"75glbm","w9-1/basic":"77x5ji","w9-1/hard":"1wryo77","w9-2/basic":"15v02mp","w9-2/hard":"1l2rrnn","w9-3/basic":"ushb1i","w9-3/hard":"1opu0en","w9-4/basic":"fysib3","w9-4/hard":"1prtyr0","w9-5/basic":"1q1fp9r","w9-5/hard":"1eoxvmx","w9-6/basic":"1ltqbe8","w9-6/hard":"vb0pgq","w9-7/basic":"18domem","w9-7/hard":"7veaai","w9-8/basic":"1qm1drz","w9-8/hard":"1t98zo6"};</script>
 <script>window.KARAKURI_WORLD_NOTES={"1":"赤・緑／ファイアレッド","2":"金・銀","3":"ルビー・サファイア","4":"ダイヤモンド・パール","5":"ブラック・ホワイト","6":"ブラック2・ホワイト2","7":"X・Y","8":"ソード・シールド","9":"スカーレット・バイオレット"};</script>
 <script>
@@ -9578,12 +9640,14 @@ window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/bas
   });
   persist();
   const done = (m,d) => save.best[keyOf(m,d)] != null;
-  // ひらく順（子ゴール3-3で本人が決めた）：ワールドごとに、ジム1の「基本」から。
-  // ジムの「基本」をクリアすると、そのジムの「難しく」と、次のジムの「基本」がひらく。「難しく」は後回しにしてよい
+  // ひらく順（子ゴール3-3で本人が決めた）：ワールドごとに、ジム1の「基本」（1つ目のステージ）から。
+  // ジムの1つ目をクリアすると、そのジムの2つ目と、次のジムの1つ目がひらく。2つ目からは後回しにしてよい。
+  // ジムに3つ以上のステージがある時は、1つクリアすると、そのジムの次の1つがひらく（易しい順に並べてあるので。子ゴール4-3）
   function isOpen(i) {
     if (ALL) return true;
     const {mod:m, def:d} = LEVELS[i];
-    if (d !== m.levels[0]) return done(m, m.levels[0]);
+    const k = m.levels.indexOf(d);
+    if (k > 0) return done(m, m.levels[k - 1]);
     const gyms = K.mods.filter(x => x.world === m.world);
     const prev = gyms[gyms.indexOf(m) - 1];
     return !prev || done(prev, prev.levels[0]);
@@ -9634,7 +9698,7 @@ window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/bas
     for (const stop of [...holds]) stop();
     save.last = {id:mod.id,levelId:def.id}; persist();
     $('worldName').replaceChildren('ワールド'+mod.world, span('nowrap',note(mod.world)+'・ジム'+mod.stage)); // 折り返すのは書き添えの前だけ
-    $('stageName').textContent = mod.title+'（'+def.name+'）';
+    $('stageName').replaceChildren(mod.title, span('nowrap','（'+def.name+'）')); // 「（ステージ5）」の途中で折り返さない（「5）」だけが次の行に落ちる）
     $('hint').textContent = def.hint || '';
     $('par').textContent = PARS[i] == null ? '-' : PARS[i];
     updateInfo();
@@ -11571,7 +11635,7 @@ window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/bas
     const n = li === LEVELS.length - 1 ? 0 : li + 1;
     if (isOpen(n)) load(n); else openStages(mod.world);
   });
-  // ステージをえらぶ画面：ワールドの一覧 → そのワールドの全ステージ（ジムの順に「基本」「難しく」）
+  // ステージをえらぶ画面：ワールドの一覧 → そのワールドの全ステージ（ジムの順に「基本」「難しく」。ジム2は「ステージ1」〜「ステージ5」）
   let selectionWorld=null;
   function menuButton(label, action, disabled=false) {
     const b=document.createElement('button'); b.textContent=label;b.disabled=disabled;
@@ -11596,7 +11660,7 @@ window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/bas
     }
     $('selectTitle').replaceChildren('ワールド'+selectionWorld);
     if(NOTES[selectionWorld]) $('selectTitle').append(span('note',NOTES[selectionWorld]));
-    $('selectNote').textContent='ジムの「基本」をクリアすると、つぎのジムがひらきます。「難しく」は、あとからでも遊べます。'+(ALL?'（試し用：全部ひらいています）':'');
+    $('selectNote').textContent='ジムの1つ目のステージ（「基本」など）をクリアすると、つぎのジムがひらきます。ジムの中のステージは、1つクリアすると次がひらき、あとからでも遊べます。'+(ALL?'（試し用：全部ひらいています）':'');
     const gyms=K.mods.filter(m=>m.world===selectionWorld);
     gyms.forEach((m,gi)=>{
       const head=document.createElement('div'); head.className='gym';
