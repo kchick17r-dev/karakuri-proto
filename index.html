@@ -820,10 +820,9 @@ const point=(x,y)=>x+','+y;
     l.right=[...distances(l,new Set(),l.pal).keys()];
     if(l.left.some(k=>l.right.includes(k))||!l.left.includes(point(l.goal.x,l.goal.y))||!l.right.includes(point(l.palGoal.x,l.palGoal.y))) throw Error('2つの区画を分け、各出口につないでください');
     if(equal(l.pal,l.palGoal)) throw Error('相棒を出口に置かないでください');
-    // 相棒の区画の左の仕切り（右上の小さな表示は、ここから右を描く）
+    // 相棒の区画は自分の区画の右（左右が反対に動く2人を、隣どうしの部屋で並べて見比べる）
     const leftMax=Math.max(...l.left.map(k=>+k.split(',')[0])),rightMin=Math.min(...l.right.map(k=>+k.split(',')[0]));
     if(leftMax>=rightMin) throw Error('相棒の区画は、自分の区画より右に置いてください');
-    l.divider=rightMin-1;
     return l;
   }
   function step(l,s,d,ctx={blocked:new Set()}) {
@@ -841,7 +840,8 @@ const point=(x,y)=>x+','+y;
     for(const d of sol.path) {const r=step(l,s,d);if(r.solo) solo++;s=r.state;}
     return solo;
   }
-  const mod={id:'w1-2',world:1,stage:2,title:'鏡写しに動く相棒',kind:'オリジナル',memo:'W1-2 鏡写しに動く相棒',view:{mode:'follow'},
+  // 画面は地図の全部（自分の部屋と相棒の部屋を、いつも両方とも同じ大きさで見せる。2026-12-16 本人：小さな絵ではなく、隣の部屋も全体を見せて動きが見えるように）
+  const mod={id:'w1-2',world:1,stage:2,title:'鏡写しに動く相棒',kind:'オリジナル',memo:'W1-2 鏡写しに動く相棒',view:{mode:'fit'},
     levels:[
   {
     "id": "s1",
@@ -855,7 +855,7 @@ const point=(x,y)=>x+','+y;
       "#S...#####",
       "##########"
     ],
-    "hint": "左右は反対、上下は同じに動く。自分が壁に当たると2人とも止まる。相棒だけ壁に当たると自分だけ進み、2人の位置がずれる。2人とも出口の階段に乗せよう。"
+    "hint": "右の部屋の青い子が相棒。左右は反対、上下は同じに動く。自分が壁に当たると2人とも止まる。相棒だけ壁に当たると自分だけ進み、2人の位置がずれる。2人とも出口の階段に乗せよう。"
   },
   {
     "id": "s2",
@@ -870,7 +870,7 @@ const point=(x,y)=>x+','+y;
       "#G.###H.#",
       "#########"
     ],
-    "hint": "左右は反対、上下は同じに動く。相棒だけ壁に当たると、2人の位置がずれる。相棒の部屋は、右上の小さな絵でも見られる。2人とも出口の階段に乗せよう。",
+    "hint": "左右は反対、上下は同じに動く。相棒だけ壁に当たると、2人の位置がずれる。2人とも出口の階段に乗せよう。",
     "harder": "区画が広くなり、出口が遠くなった。横と縦の両方で、相棒を止めてずれを合わせる。"
   },
   {
@@ -921,7 +921,7 @@ const point=(x,y)=>x+','+y;
       "####.S#....##",
       "#############"
     ],
-    "hint": "左右は反対、上下は同じに動く。相棒が出口からどれだけずれているかを、右上の小さな絵でときどき確かめよう。2人とも出口の階段に乗せよう。",
+    "hint": "左右は反対、上下は同じに動く。相棒が出口からどれだけずれているかを、ときどき確かめよう。2人とも出口の階段に乗せよう。",
     "harder": "いちばん広く遠く、長い外れの道がいくつもある。反対側の壁でのずらし直しと、相棒を出口から遠ざけて回す手と、出口に一度乗ってからどく手が要る。"
   }
 ],parse,
@@ -947,21 +947,6 @@ const point=(x,y)=>x+','+y;
       const face={E:'W',W:'E'}[R.facing]||R.facing;
       const pal=()=>{R.goal(l.palGoal.x,l.palGoal.y,R.now,0);R.partner(ax,ay,face,R.now);};
       pal();player(R);
-      // 追従する画面から離れても、相棒の区画を右上で見られる。
-      //   区画の大きさに合わせて縮め（横2マス・縦2.8マスに収める）、自分の区画にかぶらず、画面の右の端からはみ出さない所に置く
-      const c=R.ctx,t=R.tile,x0=l.divider,cols=l.w-x0,rows=l.h;
-      const scale=Math.min(.39,1.95/cols,2.75/rows),bw=cols*scale+.03,bh=rows*scale+.05;
-      const left=Math.min(Math.max(x0,R.px+1.8),R.px+4.95-bw),top=R.py-2.8;
-      c.save();c.fillStyle='#182c39';c.fillRect(left*t,top*t,bw*t,bh*t);
-      c.strokeStyle='#72b8c5';c.lineWidth=1;c.strokeRect(left*t,top*t,bw*t,bh*t);
-      c.translate((left-x0*scale)*t,(top+.05)*t);c.scale(scale,scale);
-      for(let y=0;y<l.h;y++)for(let x=x0;x<l.w;x++) {
-        if(l.walls[y][x])R.wall(x,y);else if(l.floors[y][x])R.floor(x,y);
-      }
-      pal();
-      c.restore();
-      c.fillStyle='#a8d0d8';c.font=(t*.23)+'px sans-serif';c.textAlign='center';
-      c.fillText('相棒の部屋',(left+bw/2)*t,(top-.12)*t);
     }};
   K.register(mod);
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
