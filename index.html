@@ -348,7 +348,8 @@
       if(!sol.found) error(0,'ゴールへ行けません');
       // 9: clean:true のジム（2027-01-01 から作るジム）は、どんなまちがいをしても出口へ行ける（「1手もどす」「やり直す」が無くても立て直せる）。罠と寄り道も置かない
       if(mod.clean && !sol.limited && sol.deadEnds>0) error(9,'出口へ行けなくなる形が '+sol.deadEnds+' あります');
-      if(mod.clean && (traps.length || detours.length)) error(9,'罠・寄り道は置かないでください（無駄な所を作らない）');
+      // 寄り道は、選ぶ所を作っていることを custom で確かめ、その理由（checks.choiceWhy）を書いた時だけ許す（2027-01-01。W3-4 のまちがい専用の穴）
+      if(mod.clean && (traps.length || detours.length && !(checks.choiceWhy?.trim() && typeof checks.custom==='function'))) error(9,'罠・寄り道は置かないでください（無駄な所を作らない）');
       if(sol.badReset!=null) error(5,'やり直しの手（reset:true）が最初の形に戻っていません: '+sol.badReset);
       for(const n of [1,2]) {
         if(checks['c'+n]==='skip') {
@@ -2720,218 +2721,6 @@
 (function(K){
 "use strict";
 function tests(T) {
- const l=mod.parse({map:['#########','#G......#','#RR.....#','#S......#','#########'],budget:2});
- const s=mod.initial(l), before=JSON.stringify(s), c={blocked:new Set()};
- const a=mod.step(l,s,'N',c); T.assert(a && a.state.py===3 && a.state.left===1,'岩を壊す手では移動しない');
- T.assert(a.state.broken===1,'隣や奥の岩は同時に壊さない');
- T.assert(mod.step(l,a.state,'N',c).state.py===2,'次の手で空いた床へ入る');
- T.strictEqual(mod.step(l,{...s,left:0},'N',c),null,'回数0では壊さない');
- T.strictEqual(mod.step(l,s,'W',c),null,'壁で回数を減らさない');
- T.strictEqual(mod.step(l,{...s,px:0},'W',c),null,'盤外へ出ない');
- T.strictEqual(mod.step(l,s,'NE',c),null,'斜めには壊さない');
- T.strictEqual(mod.step(l,s,'N',{blocked:new Set(['r0'])}),null,'固定岩は壊さない');
- T.strictEqual(JSON.stringify(s),before,'元の状態を変えない');
- T.deepEqual(mod.initial(l),s,'やり直しで岩と回数を戻す');
- const wall=mod.parse({map:['#########','#G#######','#########','#R#######','#S#######','#########'],budget:1});
- const b=mod.step(wall,mod.initial(wall),'N',c); T.assert(b && b.state.py===4,'後ろが壁でも岩だけ壊す');
- T.strictEqual(mod.step(wall,mod.step(wall,b.state,'N',c).state,'N',c),null,'岩の後ろの壁は残る');
- const chain=mod.parse({map:['#########','#G#######','#R#######','#R#######','#S#######','#########'],budget:2});
- T.strictEqual(mod.step(chain,mod.initial(chain),'N',c).state.broken,2,'連続した岩は手前だけ壊す');
- const exit=mod.parse({map:['#########','#G#######','#R#######','#S#######','#########'],budget:1});
- let z=mod.initial(exit);for(const d of ['N','N','N'])z=mod.step(exit,z,d,c).state;
- T.assert(mod.isGoal(exit,z) && z.left===0,'使い切っても歩いてクリアできる');
-}
-
-const pos=p=>p.x+','+p.y;
-const floor=(l,x,y)=>!!l.floors[y]?.[x];
-function base(d){
- const l=K.parseMap(d.map);
- if(l.marks.S?.length!==1 || l.marks.G?.length!==1) throw Error('入口と出口は1つずつ必要です');
- return {...l,name:d.name};
-}
-function target(l,s,d){if(!K.DIRS[d])return null;const [dx,dy]=K.DIRS[d];const x=s.px+dx,y=s.py+dy;return floor(l,x,y)?{x,y}:null;}
-function result(s,p,used=[],extra={}){return {state:{...s,px:p.x,py:p.y},used,...extra};}
-function ground(R,l){for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++){if(l.walls[y][x])R.wall(x,y);else if(l.floors[y][x])R.floor(x,y);}}
-function ends(R,l){R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);}
-function player(R){R.player(R.px,R.py,R.facing,R.now);}
-function stand(l,s){return floor(l,s.px,s.py)?null:'床の外にいます';}
-
-const mod={id:'w3-1',world:3,stage:1,title:'回数に限りのある岩くだき',kind:'オリジナル',memo:'W3-1 回数に限りのある岩くだき',view:{mode:'follow'},
- levels:[{id:'basic',name:'基本',hint:'岩へぶつかると、1回使って岩をこわせます。こわした次の手で、その床へ進めます。',budget:1,map:['#########','####G####','####.####','###.R.###','##...####','###S..###','#########']},
- {id:'hard',name:'難しく',hint:'こわせる岩は2つです。どちらもこわして、曲がった道を進もう。',harder:'2つの岩で道を区切りました。岩をこわす手では進まないので、あいた床と次の岩の位置を見て進みます。',budget:2,map:['#########','####.G###','####R####','###...###','##...####','####R.###','####.####','###S..###','#########']}],
- parse(d){const l=base(d);l.rocks=l.marks.R||[];l.budget=d.budget;if(!Number.isInteger(l.budget)||l.budget<0||l.rocks.length>20)throw Error('回数か岩の数が不正です');return l;},
- initial:l=>({px:l.start.x,py:l.start.y,left:l.budget,broken:0}),key:s=>[s.px,s.py,s.left,s.broken].join(','),
- isGoal:(l,s)=>s.px===l.goal.x&&s.py===l.goal.y,
- instances:l=>l.rocks.map((p,i)=>({id:'r'+i,label:'岩 '+(i+1)})),
- step(l,s,d,c={}){const p=target(l,s,d);if(!p)return null;const i=l.rocks.findIndex(r=>pos(r)===pos(p));if(i>=0&&!(s.broken&(1<<i))){if(!s.left||c.blocked?.has('r'+i))return null;return {state:{...s,left:s.left-1,broken:s.broken|(1<<i)},used:['r'+i],msg:'岩をこわした！ 残り'+(s.left-1)+'回'};}return result(s,p);},
- invariant(l,s){return stand(l,s)||(s.left+l.rocks.reduce((n,r,i)=>n+!!(s.broken&(1<<i)),0)!==l.budget?'消費した回数と岩が合いません':null)||(!Number.isInteger(s.left)||s.left<0||s.left>l.budget?'回数が不正です':null)|| (l.rocks.some((r,i)=>r.x===s.px&&r.y===s.py&&!(s.broken&(1<<i)))?'岩と重なっています':null);},
- tests,
- // こわせる岩は、深いひびの入った岩。こわした所は石のかけらが散らばる床（上を歩ける）。こわした手の間は、かけらが飛び散る
- draw(R,l,s,anim){ground(R,l);ends(R,l);
-  // こわす手は、はじめに岩がゆれてから、くだけて飛び散る
-  l.rocks.forEach((p,i)=>{if(!(s.broken&(1<<i))){R.rock(p.x,p.y,true);return;}
-   const now=anim&&!(anim.from.broken&(1<<i));
-   if(now&&anim.t<.3){const c=R.ctx;c.save();c.translate(Math.sin(anim.t*90)*R.tile*.04,0);R.rock(p.x,p.y,true);c.restore();return;}
-   R.rubble(p.x,p.y);if(now)burst(R,p,(anim.t-.3)/.7);});
-  // 岩をたたく手は、岩の方へ少し身を乗り出す
-  const hit=anim&&anim.from.broken!==s.broken,k=hit?Math.sin(anim.t*Math.PI)*R.tile*.16:0,[dx,dy]=K.DIRS[R.facing]||[0,0];
-  R.ctx.save();R.ctx.translate(dx*k,dy*k);player(R);R.ctx.restore();
-  // あと何回こわせるか：自分の頭の右上に、つるはしと数の札
-  pick(R,R.px,R.py,s.left>0);R.tag(R.px+.14,R.py-.33,s.left,s.left>0?'#6a4a24':'#555a66');}
-};
-// こわした時に飛び散る岩のかけら（t は手の進み具合）
-function burst(R,p,t){const c=R.ctx,T=R.tile,cx=(p.x+.5)*T,cy=(p.y+.55)*T;c.save();c.globalAlpha=1-t;
- for(let i=0;i<6;i++){const a=i/6*Math.PI*2+.4,r=T*(.12+.42*t),s=T*(.12-.05*t);c.fillStyle=i%2?'#8f8a80':'#6f6a62';c.fillRect(cx+Math.cos(a)*r-s/2,cy+Math.sin(a)*r*.8-s/2-Math.sin(t*Math.PI)*T*.12,s,s);}
- c.fillStyle='rgba(200,190,170,.6)';c.beginPath();c.ellipse(cx,cy,T*(.2+.3*t),T*(.14+.2*t),0,0,Math.PI*2);c.fill();c.restore();}
-// 小さなつるはし（札の左に置く。もうこわせない時は暗い）
-function pick(R,px,py,ready){const c=R.ctx,T=R.tile,x=(px+.42)*T,y=(py-.36)*T;c.save();c.translate(x,y);c.scale(1.25,1.25);c.lineCap='round';
- c.strokeStyle='#3a2a18';c.lineWidth=Math.max(2,T*.075);c.beginPath();c.moveTo(T*.02,T*.28);c.lineTo(T*.16,T*.06);c.stroke();
- c.strokeStyle=ready?'#b0773e':'#6d6258';c.lineWidth=Math.max(1,T*.04);c.beginPath();c.moveTo(T*.02,T*.28);c.lineTo(T*.16,T*.06);c.stroke();
- c.strokeStyle='#2a2d36';c.lineWidth=Math.max(2,T*.075);c.beginPath();c.moveTo(T*.03,T*.0);c.quadraticCurveTo(T*.16,T*.02,T*.27,T*.13);c.stroke();
- c.strokeStyle=ready?'#c9ced8':'#7d808a';c.lineWidth=Math.max(1,T*.04);c.beginPath();c.moveTo(T*.03,T*.0);c.quadraticCurveTo(T*.16,T*.02,T*.27,T*.13);c.stroke();
- c.restore();}
-K.register(mod);
-
-})(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
-
-(function(K){
-"use strict";
-function tests(T) {
- const l=mod.parse(mod.levels[1]), s=mod.initial(l), c={blocked:new Set()}, sw=l.lights[0];
- const a={...s,px:sw.x,py:sw.y};
- const q=l.regions[0].find(p=>l.zoneAt.get(pos(p))===0 && !l.special.has(pos(p)) && (p.x!==sw.x||p.y!==sw.y));
- T.strictEqual(mod.fog(l,a,q.x,q.y),0,'乗っている間だけ対象区画が見える');
- const out=K.ORDER.map(d=>mod.step(l,a,d,c)).find(Boolean);
- T.assert(out && mod.fog(l,out.state,q.x,q.y)===1,'降りた手で消える');
- const wall=K.ORDER.find(d=>!floor(l,sw.x+K.DIRS[d][0],sw.y+K.DIRS[d][1]));
- T.assert(wall,'照明床の隣に壁がある'); T.strictEqual(mod.step(l,a,wall,c),null,'壁で点灯状態を変えない');
- T.strictEqual(mod.fog(l,a,q.x,q.y),0,'壁にぶつかっても点灯したまま');
- const other=l.regions[1].find(p=>!l.special.has(pos(p)));
- T.strictEqual(mod.fog(l,a,other.x,other.y),1,'別区画は照らさない');
- T.strictEqual(mod.fog(l,{...a,disabled:['l0']},q.x,q.y),1,'無効な照明床は道を照らさない');
- T.strictEqual(mod.step(l,s,'NE',c),null,'暗い角を斜めに抜けない');
- T.assert(mod.isGoal(l,{...s,...{px:l.goal.x,py:l.goal.y}}),'暗い出口でもクリアできる');
- T.strictEqual(mod.fog(l,a,a.px,a.py),0,'自分の位置は見える');
- const back=K.ORDER.map(d=>mod.step(l,out.state,d,c)).find(r=>r && r.state.px===sw.x && r.state.py===sw.y);
- T.assert(back && mod.fog(l,back.state,q.x,q.y)===0,'戻れば何度でも見える');
- const dark=out.state,blockedDirection=K.ORDER.find(d=>!floor(l,dark.px+K.DIRS[d][0],dark.py+K.DIRS[d][1]));
- T.assert(blockedDirection,'暗い道の壁を試す');T.strictEqual(mod.step(l,dark,blockedDirection,c),null,'暗闇で壁に止まる');
- T.strictEqual(mod.fog(l,dark,q.x,q.y),1,'壁へぶつかっても道は表示されない');
- const before=JSON.stringify(s); mod.step(l,s,'N',c); T.strictEqual(JSON.stringify(s),before);
-}
-
-const pos=p=>p.x+','+p.y;
-const floor=(l,x,y)=>!!l.floors[y]?.[x];
-function base(d){
- const l=K.parseMap(d.map);
- if(l.marks.S?.length!==1 || l.marks.G?.length!==1) throw Error('入口と出口は1つずつ必要です');
- return {...l,name:d.name};
-}
-function target(l,s,d){if(!K.DIRS[d])return null;const [dx,dy]=K.DIRS[d];const x=s.px+dx,y=s.py+dy;return floor(l,x,y)?{x,y}:null;}
-function result(s,p,used=[],extra={}){return {state:{...s,px:p.x,py:p.y},used,...extra};}
-function ground(R,l){for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++){if(l.walls[y][x])R.wall(x,y);else if(l.floors[y][x])R.floor(x,y);}}
-function ends(R,l){R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);}
-function player(R){R.player(R.px,R.py,R.facing,R.now);}
-function stand(l,s){return floor(l,s.px,s.py)?null:'床の外にいます';}
-
-const mod={id:'w3-2',world:3,stage:2,title:'スイッチの上でだけ見える迷路',kind:'本家どおり',memo:'W3-2 スイッチの上でだけ見える迷路',view:{mode:'fit'},
- levels:[{id:'basic',name:'基本',hint:'明かりの床に乗ると、暗い道が見えます。降りる前に、出口までの曲がり角を覚えよう。',map:['#########','####G####','###..####','#..a#####','###.#####','#.......#','#..S....#','#########'],zones:[{mark:'a',box:[1,0,7,3]}]},
- {id:'hard',name:'難しく',hint:'明るい入口から、明かりの床をたどろう。床を降りる前に、進める方を覚えよう。',harder:'短い迷路を3つつなぎました。左右の行き止まりを見分け、次の明かりまでの曲がり角を覚えます。',map:['#########','####G####','###..####','#..c#####','###.#####','#..b....#','###.#####','###.a...#','####.####','#...S...#','#.......#','#########'],zones:[{mark:'a',box:[1,6,7,7]},{mark:'b',box:[1,4,7,5]},{mark:'c',box:[1,0,7,3]}]}],
- parse(d){const l=base(d);l.lights=[];l.regions=[];l.zoneAt=new Map();for(const z of d.zones){const ps=l.marks[z.mark];if(ps?.length!==1)throw Error('照明床が必要です');l.lights.push(ps[0]);const [x0,y0,x1,y1]=z.box,region=[];for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){if(!l.floors[y]?.[x]&&!l.walls[y]?.[x])continue;const p={x,y};region.push(p);l.zoneAt.set(pos(p),l.regions.length);}l.regions.push(region);}l.special=new Set([l.start,l.goal,...l.lights].map(pos));return l;},
- initial:l=>({px:l.start.x,py:l.start.y,disabled:[]}),key:s=>[s.px,s.py,s.disabled.join('.')].join(','),isGoal:(l,s)=>s.px===l.goal.x&&s.py===l.goal.y,
- instances:l=>l.lights.map((p,i)=>({id:'l'+i,label:'明かり '+(i+1)})),
- step(l,s,d,c={}){const p=target(l,s,d);if(!p)return null;const i=l.lights.findIndex(q=>pos(q)===pos(p));const disabled=[...(c.blocked||[])].sort();return result({...s,disabled},p,i>=0&&!disabled.includes('l'+i)?['l'+i]:[]);},
- fog(l,s,x,y){if((x===s.px&&y===s.py)||l.special.has(x+','+y))return 0;const z=l.zoneAt.get(x+','+y);if(z===undefined)return 0;const i=l.lights.findIndex(p=>p.x===s.px&&p.y===s.py);return i===z&&!s.disabled.includes('l'+i)?0:1;},
- checks:{c1:'skip',c1Why:'照明は通行を変えません。暗い壁と床の見分けが、照明の有無だけで変わることを検査します。',c2:'skip',c2Why:'各床は異なる分岐情報を見せます。床を無効にした時だけその情報が隠れることを検査します。',custom(l,T){
- const reach=K.solve(mod,l,{full:true});for(let i=0;i<l.lights.length;i++){
- const p=l.lights[i],s={...mod.initial(l),px:p.x,py:p.y};T.assert(reach.states.some(s=>s.px===p.x&&s.py===p.y),'照明床へ到達できません');
- const cells=l.regions[i].filter(q=>!l.special.has(pos(q)));const walls=cells.filter(q=>l.walls[q.y][q.x]),roads=cells.filter(q=>floor(l,q.x,q.y));
- T.assert(walls.length>0&&roads.length>1,'明かりが分岐情報を増やしません');
- for(const q of [...walls,...roads]){if(l.zoneAt.get(pos(q))!==i)continue;T.assert(mod.fog(l,s,q.x,q.y)===0,'対応する区画が見えません');T.assert(mod.fog(l,{...s,disabled:['l'+i]},q.x,q.y)===1,'無効照明で壁と通路が区別できます');}
- // 照明床を引き返し先として除き、隣の各道が次の照明か出口へ続くかを調べる。
- const next=i+1<l.lights.length?l.lights[i+1]:l.goal,choices=[];
- for(const [dx,dy] of Object.values(K.DIRS)){
-  const q={x:p.x+dx,y:p.y+dy};if(!floor(l,q.x,q.y)||l.zoneAt.get(pos(q))!==i||mod.fog(l,{...s,disabled:['l'+i]},q.x,q.y)!==1)continue;
-  const seen=new Set([pos(p),pos(q)]),queue=[{...q,path:[q]}];let route=null;
-  for(let h=0;h<queue.length;h++){const a=queue[h];if(pos(a)===pos(next)){route=a.path;break;}
-   for(const [ex,ey] of Object.values(K.DIRS)){const b={x:a.x+ex,y:a.y+ey};if(floor(l,b.x,b.y)&&!seen.has(pos(b))){seen.add(pos(b));queue.push({...b,path:[...a.path,b]});}}
-  }
-  choices.push({q,route});
- }
- const correct=choices.find(c=>c.route),wrong=choices.find(c=>!c.route);
- T.assert(correct&&wrong,'各照明で、次へ進める方向と行き止まりを見分けられる必要があります');
- if(correct&&wrong){for(const q of [...correct.route,wrong.q])T.assert(mod.fog(l,s,q.x,q.y)===0,'分岐から次の明かりまでの進路が見えません');
-  for(const c of [correct,wrong])T.assert(mod.fog(l,{...s,disabled:['l'+i]},c.q.x,c.q.y)===1,'照明なしで正解と別方向を区別できます');}
- }return []; }},invariant:stand,tests,
- draw(R,l,s){
-  // 暗くて見えない所は、となりの床の影・壁の手前の面でも壁か床かが分からないよう、壁として描く
-  R.wallsFrom((x,y)=>mod.fog(l,s,x,y)>0||!!l.walls[y]?.[x]);
-  ground(R,l);ends(R,l);
-  // 明かりの床：乗っている間だけ灯りが点き、照らす区画の床にあたたかい光が広がる（見えるのはその区画だけ。ほかの区画は暗いまま）
-  const i=l.lights.findIndex(p=>p.x===s.px&&p.y===s.py),on=i>=0&&!s.disabled.includes('l'+i)?i:-1;
-  if(on>=0)glow(R,l,on);
-  l.lights.forEach((p,j)=>R.lamp(p.x,p.y,j===on?1:0,R.now));player(R);}
-};
-function glow(R,l,i){const c=R.ctx,t=R.tile,p=l.lights[i],cx=(p.x+.5)*t,cy=(p.y+.5)*t,g=c.createRadialGradient(cx,cy,t*.4,cx,cy,t*6);
- g.addColorStop(0,'rgba(255,214,120,.28)');g.addColorStop(1,'rgba(255,214,120,0)');
- c.save();c.beginPath();for(const q of l.regions[i])if(floor(l,q.x,q.y))c.rect(q.x*t,q.y*t,t,t);c.clip();c.fillStyle=g;c.fillRect(cx-t*6,cy-t*6,t*12,t*12);c.restore();}K.register(mod);
-
-})(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
-
-(function(K){
-"use strict";
-function tests(T) {
- const l=mod.parse({map:['#########','#G......#','#a.b.c..#','#S.r.g..#','#########']}), c={blocked:new Set()};
- const s=mod.initial(l), before=JSON.stringify(s);
- const a=mod.step(l,s,'N',c); T.strictEqual(a.state.phase,1,'最初の床で反転する');
- let b=mod.step(l,a.state,'S',c); b=mod.step(l,b.state,'N',c); T.strictEqual(b.state.phase,1,'同じ床へ戻っても反転しない');
- let z=mod.step(l,a.state,'E',c).state; z=mod.step(l,z,'E',c).state;
- T.assert(z.phase===0 && z.last===1,'別の床で反転する'); z=mod.step(l,z,'W',c).state; z=mod.step(l,z,'W',c).state;
- T.assert(z.phase===1 && z.last===0,'A→B→Aで毎回反転する');
- T.strictEqual(mod.step(l,{...s,px:4,py:3},'E',c),null,'閉じた柵を通れない');
- T.assert(mod.step(l,{...s,phase:1,px:4,py:3},'E',c),'緑の柵が同時に開く');
- T.strictEqual(mod.step(l,{...s,phase:1,px:2,py:3},'E',c),null,'赤の柵は同時に閉じる');
- const disabled=mod.step(l,s,'N',{blocked:new Set(['s0'])}); T.assert(disabled && disabled.state.phase===0 && disabled.state.last===-1,'無効床は切り替えず歩ける');
- T.throws(()=>mod.parse({map:['#########','#G......#','#a......#','#S......#','#########'],fences:[{x:1,y:2,color:'g'}]}),/重な/);
- T.deepEqual(mod.initial(l),s,'やり直しは最後の番号も消す'); T.strictEqual(JSON.stringify(s),before);
- T.strictEqual(mod.step(l,s,'NE',c),null);
-}
-
-const pos=p=>p.x+','+p.y;
-const floor=(l,x,y)=>!!l.floors[y]?.[x];
-function base(d){
- const l=K.parseMap(d.map);
- if(l.marks.S?.length!==1 || l.marks.G?.length!==1) throw Error('入口と出口は1つずつ必要です');
- return {...l,name:d.name};
-}
-function target(l,s,d){if(!K.DIRS[d])return null;const [dx,dy]=K.DIRS[d];const x=s.px+dx,y=s.py+dy;return floor(l,x,y)?{x,y}:null;}
-function result(s,p,used=[],extra={}){return {state:{...s,px:p.x,py:p.y},used,...extra};}
-function ground(R,l){for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++){if(l.walls[y][x])R.wall(x,y);else if(l.floors[y][x])R.floor(x,y);}}
-function ends(R,l){R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);}
-function player(R){R.player(R.px,R.py,R.facing,R.now);}
-function stand(l,s){return floor(l,s.px,s.py)?null:'床の外にいます';}
-
-const mod={id:'w3-3',world:3,stage:3,input:{queue:'drop'},title:'スイッチで入れ替わる電気の柵',kind:'本家どおり',memo:'W3-3 スイッチで入れ替わる電気の柵',view:{mode:'follow'},
- levels:[{"id":"basic","name":"基本","hint":"別のスイッチへ乗ると、2色の柵が入れ替わります。同じ床へ戻るだけでは変わりません。","map":["#########","###rG..##","##b.#.###","##..#..##","###g.#.##","##.a..###","##.....##","##..S####","#########"]},{"id":"hard","name":"難しく","hint":"先を開けると、通ってきた柵は閉まります。別のスイッチへ回り込もう。","harder":"3つのスイッチで前後の柵を一緒に切り替えます。柵の前で同じ床を踏み直しても変わらないので、別の床へ回り込みます。","map":["#########","####G####","####g####","##..c..##","##r######","##b....##","####g####","##..a..##","###S...##","#########"]}],
- parse(d){const l=base(d);l.switches=['a','b','c'].flatMap(k=>l.marks[k]||[]);l.fences=['r','g'].flatMap(color=>(l.marks[color]||[]).map(p=>({...p,color})));for(const f of d.fences||[]){if(!floor(l,f.x,f.y)||[l.start,l.goal,...l.switches,...l.fences].some(p=>pos(p)===pos(f)))throw Error('柵が重なっています');l.fences.push(f);}return l;},
- initial:l=>({px:l.start.x,py:l.start.y,phase:0,last:-1}),key:s=>[s.px,s.py,s.phase,s.last].join(','),isGoal:(l,s)=>s.px===l.goal.x&&s.py===l.goal.y,
- instances:l=>l.switches.map((p,i)=>({id:'s'+i,label:'スイッチ '+(i+1)})),
- step(l,s,d,c={}){const p=target(l,s,d);if(!p)return null;const f=l.fences.find(q=>pos(q)===pos(p));if(f&&((f.color==='g')===(s.phase===0)))return null;const i=l.switches.findIndex(q=>pos(q)===pos(p));const change=i>=0&&i!==s.last&&!c.blocked?.has('s'+i);return result({...s,phase:change?1-s.phase:s.phase,last:change?i:s.last},p,change?['s'+i]:[]);},
- invariant(l,s){return stand(l,s)||([0,1].includes(s.phase)&&s.last>=-1&&s.last<l.switches.length?null:'柵の記録が不正です')||(l.fences.some(f=>f.x===s.px&&f.y===s.py&&((f.color==='g')===(s.phase===0)))?'閉じた柵と重なっています':null);},
- checks:{custom(l,T){for(const f of l.fences){const m={...mod,step(a,s,d,c){const p=target(a,s,d);if(p&&pos(p)===pos(f))return null;return mod.step(a,s,d,c);}};T.assert(!K.solve(m,l).found,'通路に関係しない柵があります');}return [];}},tests,
- // 柵は2色の組（赤と緑）。電気が通っている組は通れない。柱は道をふさぐ向きに置く（左右が床で上下がふさがっていれば、柱を上下に）
- draw(R,l,s){ground(R,l);ends(R,l);
-  l.fences.forEach(p=>{const across=floor(l,p.x-1,p.y)+floor(l,p.x+1,p.y),along=floor(l,p.x,p.y-1)+floor(l,p.x,p.y+1);
-   R.fence(p.x,p.y,(p.color==='g')===(s.phase===0),p.color==='g'?2:3,across>along,R.now);});
-  // 最後に踏んだスイッチは、もう一度踏んでも変わらないので沈んで暗い
-  l.switches.forEach((p,i)=>R.switchButton(p.x,p.y,i!==s.last,R.now));player(R);}
-};K.register(mod);
-
-})(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
-
-(function(K){
-"use strict";
-function tests(T) {
  const d={map:['#########','#...G...#','#.A...B.#','#S......#','#########'],lower:['#########','#.......#','#.A...B.#','#.......#','#########']};
  const l=mod.parse(d),c={blocked:new Set()},s={...mod.initial(l),px:2,py:3},before=JSON.stringify(s);
  const a=mod.step(l,s,'N',c); T.assert(a.state.z===1 && a.state.px===2 && a.state.py===2,'落下は同じ座標へ移る');
@@ -2960,204 +2749,245 @@ function base(d){
 }
 function target(l,s,d){if(!K.DIRS[d])return null;const [dx,dy]=K.DIRS[d];const x=s.px+dx,y=s.py+dy;return floor(l,x,y)?{x,y}:null;}
 function result(s,p,used=[],extra={}){return {state:{...s,px:p.x,py:p.y},used,...extra};}
-function ground(R,l){for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++){if(l.walls[y][x])R.wall(x,y);else if(l.floors[y][x])R.floor(x,y);}}
 function ends(R,l){R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);}
-function player(R){R.player(R.px,R.py,R.facing,R.now);}
 function stand(l,s){return floor(l,s.px,s.py)?null:'床の外にいます';}
 
-const mod={id:'w3-4',world:3,stage:4,input:{queue:'drop'},title:'穴と噴き上げでつながる2階',kind:'本家どおり',memo:'W3-4 穴と噴き上げでつながる2階',view:{mode:'follow'},
- levels:[{"id":"basic","name":"基本","hint":"穴で下へ落ちます。下の穴へ入り直すと、上へ出て右へ1マス跳びます。","map":["#########","#####G###","####B..##","#########","##A..####","##S..####","#########"],"lower":["#########","#########","####B..##","####...##","##A....##","##.....##","#########"]},{"id":"hard","name":"難しく","hint":"上と下では、壁の場所が違います。穴のふちの色と、上へ出た後の着地場所を見よう。","harder":"4組の穴を組み合わせました。上で切れた道を下で回り込み、別の区画へ渡ります。","map":["#########","#####G###","####D..##","#########","##C...###","####B..##","#########","##A..####","##S..####","#########"],"lower":["#########","#########","####D..##","##.....##","##C######","####B...#","#......##","##A....##","##.....##","#########"]}],
+// ---- どの解き方でも要る手 ----
+// ステージごとに新しい手を1つずつ足す。ステージ4は下の階で越える手、ステージ5は遠い穴を選ぶ手（前の手も全部要る）。その手を禁止すると解けなくなることを、checks.custom が確かめる
+const OTHER='落ちた穴とは別の穴から上がる',CROSS='穴に落ちて同じ穴から上がり、穴の右側へ越える',AWAY='出口から遠ざかる左の方へ、いったん戻る',UNDER='下の階で穴の向こう側へ、上から落ち直して抜ける',FAR='上の階で、今来た穴のほかに見える穴のうち、出口に近い方でなく遠い方を選ぶ';
+const MUST={'ステージ1':[OTHER],'ステージ2':[OTHER,CROSS],'ステージ3':[OTHER,CROSS,AWAY],'ステージ4':[OTHER,CROSS,AWAY,UNDER],'ステージ5':[OTHER,CROSS,AWAY,UNDER,FAR]};
+const away=(l,a)=>Math.abs(a.x-l.goal.x)+Math.abs(a.y-l.goal.y);
+// 階 z を、穴を通らずに歩ける部屋に分ける（部屋の番号。穴と壁は無し）
+function rooms(l,z){const L=l.layers[z],id={},wall=new Set(l.holes.map(pos));let n=0;
+ for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++){if(!floor(L,x,y)||wall.has(x+','+y)||id[x+','+y]!==undefined)continue;const q=[[x,y]];id[x+','+y]=n;
+  for(const [a,b] of q)for(const d of K.ORDER){const u=a+K.DIRS[d][0],v=b+K.DIRS[d][1],k=u+','+v;if(floor(L,u,v)&&!wall.has(k)&&id[k]===undefined){id[k]=n;q.push([u,v]);}}n++;}
+ return id;}
+// 穴 h を、両方の階とも壁にした地図（land なら、右どなりの着地の床も壁にする）
+const shut=(l,h,land)=>({...l,holes:l.holes.filter(q=>q!==h),layers:l.layers.map((L,z)=>({...L,floors:L.floors.map((r,y)=>r.map((f,x)=>f&&!(y===h.y&&(x===h.x||land&&!z&&x===h.x+1))))}))});
+// その手を禁止した遊び。今までに何をしたか（m）も形に入れる：hole 最後に落ちた穴・from 落ちる前にいた所・been 下の階で行った部屋
+function without(name,l){const id=name===UNDER?rooms(l,1):name===FAR?rooms(l,0):null,near=h=>K.ORDER.map(d=>id[(h.x+K.DIRS[d][0])+','+(h.y+K.DIRS[d][1])]).filter(n=>n!==undefined);
+ return {...mod,initial:a=>({...mod.initial(a),m:{}}),key:s=>mod.key(s)+'#'+JSON.stringify(s.m),
+  step(a,{m,...s},d,c){const r=mod.step(a,s,d,c);if(!r)return null;const t=r.state,h=r.used[0];let n=m;
+   if(h&&t.z===1){if(name===OTHER||name===CROSS)n={hole:h};if(name===AWAY)n={from:{x:s.px,y:s.py}};
+    if(name===FAR){const at=q=>away(l,q),here=id[s.px+','+s.py];if(h!==m.hole&&l.holes.some((q,i)=>'h'+i!==m.hole&&near(q).includes(here)&&at(q)<at({x:t.px,y:t.py})))return null;n={hole:h};}}
+   else if(h){const land={x:t.px,y:t.py};
+    if(name===OTHER&&h!==m.hole||name===CROSS&&h===m.hole||name===AWAY&&land.x<m.from.x&&away(l,land)>away(l,m.from))return null;if(name===FAR)n={hole:h};}
+   else if(name===UNDER&&t.z===1){const to=id[t.px+','+t.py],on=l.holes.find(q=>q.x===s.px&&q.y===s.py),been=m.been||[];
+    if(on&&!been.includes(to)&&near(on).some(k=>been.includes(k)))return null;n={been:[...new Set([...been,to])].sort()};}
+   return {...r,state:{...t,m:n}};}};}
+
+// 本当の迷い：最短の道の部屋（歩ける範囲）ごとに、次に入る穴の選び方を数える。来た穴へそのまま戻る「まちがい」は数えない（それだけだと、数字が大きくても遊ぶと一本道になる）。
+//   options 来た穴のほかに、まちがいの穴も選べる部屋の数／again 来たばかりの穴へもう一度入るのが正しい部屋の数（ふつうは後回しにする手）／fresh 行ったことの無い部屋へ出てしまう、まちがいの数
+function forks(l){const key=mod.key,left=s=>K.solve({...mod,initial:()=>s},l).moves,seen=new Set(),room=s=>{const list=[s],ks=new Set([key(s)]),exits=[];
+  for(const a of list)for(const e of K.ORDER){const r=mod.step(l,a,e);if(!r)continue;const k=key(r.state);if(r.used.length)exits.push({h:r.used[0],to:r.state});else if(!ks.has(k)){ks.add(k);list.push(r.state);}}return {ks,exits};};
+ let s=mod.initial(l),last=null;const out={options:0,again:0,fresh:0},path=K.solve(mod,l).path,starts=[{s,last}];
+ for(const d of path){const r=mod.step(l,s,d);s=r.state;if(r.used.length)starts.push({s,last:r.used[0]});}
+ starts.forEach(({s,last},i)=>{const {ks,exits}=room(s);ks.forEach(k=>seen.add(k));if(i===starts.length-1)return;const right=starts[i+1].last,here=left(s),wrong=exits.filter(o=>!ks.has(key(o.to))&&left(o.to)>=here);
+  if(wrong.some(o=>o.h!==last))out.options++;if(right===last)out.again++;
+  out.fresh+=new Set(wrong.filter(o=>[...room(o.to).ks].some(k=>!seen.has(k)&&(k!==key(o.to)||o.to.z===0))).map(o=>key(o.to))).size;});
+ return out;}
+
+const REAL={'ステージ1':[0,0],'ステージ2':[1,1],'ステージ3':[2,1],'ステージ4':[3,3],'ステージ5':[5,2]}; // ［options, again］これより減らさない
+// まちがい専用の穴。正しい道の床だけにつながり、壁にすると「まだ使っていない穴に入るだけの遊び方」で解けやすくなる（＝選ぶ所を作っている）
+const DECOY={'ステージ3':['C'],'ステージ4':['C','F'],'ステージ5':['A','F']};
+// 「まだ使っていない穴に入る、無ければ今来た穴へ戻る、それも無ければどれかに入る」だけの遊び方で、最短+slack 手までに着く割合。同じ部屋に2つ以上あれば、どれも同じ割合で選ぶ
+function naive(l,slack=0){const top=K.solve(mod,l).moves+slack,go=(s,used,last,n)=>{if(n>top)return 0;const list=[[s,n]],ks=new Set([mod.key(s)]),out=new Map();
+  for(const [a,k] of list){if(mod.isGoal(l,a))return k<=top?1:0;for(const e of K.ORDER){const r=mod.step(l,a,e);if(!r)continue;const h=r.used[0]&&l.holes[+r.used[0].slice(1)].label;if(h){if(!out.has(h))out.set(h,[r.state,k+1]);}else if(!ks.has(mod.key(r.state))){ks.add(mod.key(r.state));list.push([r.state,k+1]);}}}
+  const fresh=[...out.keys()].filter(h=>!used.includes(h)),pick=fresh.length?fresh:out.has(last)?[last]:[...out.keys()];return pick.reduce((v,h)=>v+go(out.get(h)[0],used+h,h,out.get(h)[1]),0)/(pick.length||1);};
+ return go(mod.initial(l),'','',0);}
+
+const mod={id:'w3-4',world:3,stage:4,input:{queue:'drop'},title:'穴と噴き上げでつながる2階',kind:'本家どおり',memo:'W3-4 穴と噴き上げでつながる2階',clean:true,view:{mode:'follow',whole:true},
+ // 5つとも、動く物は自分だけ。まちがえた穴に入ると、正しい道の手前の所へ戻る。ステージ3〜5には、正しい道で使わない「まちがい専用の穴」がある（DECOY）
+ levels:[
+  {id:'s1',name:'ステージ1',
+   hint:'左が上の階、右が下の階。同じ色の穴がつながっています。上の穴に入ると下へ落ち、下の穴に入ると上へ飛ばされて、矢印の所に着きます。落ちた所の穴も、一度はなれると使えます。点線の四角は、もう片方の階の同じ場所です。',
+   map:[
+    '#######',
+    '#A...##',
+    '####B.#',
+    '#C.####',
+    '#.#####',
+    '#S###G#',
+    '####D.#',
+    '#######',
+   ],
+   lower:[
+    '#######',
+    '#A.####',
+    '##.#B##',
+    '#C.#.##',
+    '####.##',
+    '####.##',
+    '####D##',
+    '#######',
+   ]},
+  {id:'s2',name:'ステージ2',
+   hint:'上の階の穴は、歩いて越えられません。穴の向こう側へ行くには、どうする？',
+   harder:'落ちた穴から出て入り直し、穴の右側へ越える手が初めて要る。下の階で一度離れてから戻らないと、穴は働かない',
+   map:[
+    '#######',
+    '##...##',
+    '#A.#B.#',
+    '#S#C.##',
+    '####D.#',
+    '##E.###',
+    '###.G##',
+    '#######',
+   ],
+   lower:[
+    '#######',
+    '#######',
+    '#A#.B##',
+    '#.#C###',
+    '####D##',
+    '##E..##',
+    '#######',
+    '#######',
+   ]},
+  {id:'s3',name:'ステージ3',detours:['h2'],
+   hint:'出口は、すぐ近くに見えても、そこから入れるとは限りません。',
+   harder:'出口から遠ざかる左上の部屋へ、いったん戻る手が初めて要る。まだ使っていない穴が2つ見えて、片方がまちがいの部屋も初めて出る',
+   map:[
+    '########',
+    '##A.####',
+    '###.#B.#',
+    '##C.##.#',
+    '##D.##S#',
+    '#E.#.G##',
+    '##.F.###',
+    '########',
+   ],
+   lower:[
+    '########',
+    '##A...##',
+    '#####B##',
+    '##C#####',
+    '#.D#####',
+    '#E#.####',
+    '###F####',
+    '########',
+   ]},
+  {id:'s4',name:'ステージ4',detours:['h2','h5'],
+   hint:'下の階の穴も、歩いて越えられません。入ると、いつも右どなりに着きます。',
+   harder:'下の階でも、穴の反対側へ越える手が初めて要る。上がったばかりの穴へ落ち直して抜ける（ステージ2の「右へ越える」の、下の階の版）。まちがい専用の穴が2つになる',
+   map:[
+    '#########',
+    '####..A.#',
+    '##.B.##G#',
+    '##.##C.##',
+    '#D.E.####',
+    '##F.##S##',
+    '#####H.##',
+    '#########',
+   ],
+   lower:[
+    '#########',
+    '###.#.A##',
+    '###B#####',
+    '#####C###',
+    '#D.E..###',
+    '##F##.###',
+    '#####H###',
+    '#########',
+   ]},
+  {id:'s5',name:'ステージ5',detours:['h0','h5'],
+   hint:'入る前に、上と下の階を見くらべよう。その穴は、どの部屋へ続いている？',
+   harder:'出口に近い方でなく、遠い方の穴を選ぶ手が初めて要る。前のステージの手も、全部要る。まちがいの穴が、始めの方から終わりの方まで続けて見える',
+   map:[
+    '#########',
+    '#A.####S#',
+    '##B..#..#',
+    '#C.D.E.##',
+    '####F.###',
+    '######.G#',
+    '#H..I..##',
+    '#########',
+   ],
+   lower:[
+    '#########',
+    '#A#######',
+    '#.B######',
+    '#C#D.E###',
+    '#.##F####',
+    '#.#######',
+    '#H#.I####',
+    '#########',
+   ]},
+ ],
+ checks:{
+  c2:'skip',c2Why:'穴は歩いて越えられない壁の役もするので、ふさぐと近道ができて解ける穴がある。custom で、どの穴もふさぐと「解けない」か「最短手数が短くなる」（＝その穴が道をふさいで問題を作っている）ことを確かめる',
+  obstaclesWhy:'まちがい専用の穴（DECOY）。正しい道では入らないが、道をふさぐ壁の役もして、入ると遠回りになる。選ぶ所を作っていることは custom で確かめる',
+  detoursWhy:'まちがい専用の穴（DECOY）。床にしても最短は同じだが、正しい穴と一緒に見えて、どちらに入るかを選ばせる',
+  choiceWhy:'まちがい専用の穴を壁にすると、まだ使っていない穴に入るだけで最短で解けるようになることを、custom で確かめる',
+  minStatesRatio:1,minStatesRatioWhy:'動く物が無いので、遊べる形の数は床の数と同じ。まちがえた時のためだけの床を置かず、まちがいの穴は正しい道の手前へ戻すので、床の数は最短手数より少し多いだけになる。一本道でないことは、custom の「本当の迷い」（forks）で確かめる',
+  custom(l,T){
+   const base=K.solve(mod,l);
+   const decoy=DECOY[l.name]||[],holes=l.holes.filter(h=>decoy.includes(h.label));
+   for(const g of mod.instances(l)){if(decoy.includes(g.label.slice(-1)))continue;const r=K.solve(mod,l,{blocked:new Set([g.id])});T.assert(!r.found||r.moves<base.moves,'無くても困らない穴: '+g.label);}
+   for(const h of l.holes)if(!holes.includes(h))for(const land of [false,true]){const r=K.solve(mod,shut(l,h,land));T.assert(!r.limited&&(!r.found||r.moves>base.moves),'壁にしても困らない穴: '+h.label+(land?'（着地の床も壁）':''));}
+   T.assert(holes.length===decoy.length,'まちがい専用の穴の一覧が、地図と違います');
+   for(const h of holes)T.assert(K.solve(mod,shut(l,h)).moves===base.moves&&naive(shut(l,h))>naive(l),'選ぶ所を作っていない、まちがい専用の穴: '+h.label);
+   if(holes.length)T.assert(naive(holes.reduce((a,h)=>shut(a,h),l))===1,'まちがい専用の穴のほかにも、選ぶ所か近道があります');
+   if(holes.length>1)T.assert(naive(l,4)<=1/2,'まちがいの穴に入っても、最短+4手までに着きやすすぎます: '+naive(l,4));
+   const f=forks(l),want=REAL[l.name]||[0,0];T.assert(f.options>=want[0]&&f.again>=want[1],'迷う所が足りません（一本道に近い）: '+JSON.stringify(f));
+   for(const name of MUST[l.name]||[]){const r=K.solve(without(name,l),l);T.assert(!r.limited,'確かめきれない（探索の上限）: '+name);T.assert(!r.found,'「'+name+'」が無くても解けます');}
+  }},
  parse(d){const l=base(d),down=K.parseMap(d.lower);if(l.w!==down.w||l.h!==down.h)throw Error('上下の地図の大きさが違います');l.layers=[l,down];l.holes=[];
  for(const [label,ps] of Object.entries(l.marks)){if(label==='S'||label==='G')continue;if(!/^[A-Z]$/.test(label)||ps.length!==1||down.marks[label]?.length!==1||pos(ps[0])!==pos(down.marks[label][0]))throw Error('穴の対応が違います');l.holes.push({...ps[0],label});}
  if(Object.keys(down.marks).some(k=>!l.holes.some(h=>h.label===k)))throw Error('穴の対応が違います');
  for(const h of l.holes){const p={x:h.x+1,y:h.y};if(!floor(l,p.x,p.y)||l.holes.some(q=>pos(q)===pos(p))||[l.start,l.goal].some(q=>pos(q)===pos(p)))throw Error('安全な着地床が必要です');}
  // layers[0] は自己参照を持たない素の地形にする。
- l.layers=[{w:l.w,h:l.h,floors:l.floors,walls:l.walls},down];return l;},
+ l.layers=[{w:l.w,h:l.h,floors:l.floors,walls:l.walls},down];
+ // 画面では、左に上の階・右に下の階を並べて、いつも両方を見せる（まん中の壁の列は共通）。side は下の階を右へずらすマス数
+ l.side=l.w-1;l.w=l.w*2-1;return l;},
  initial:l=>({px:l.start.x,py:l.start.y,z:0}),key:s=>[s.px,s.py,s.z].join(','),isGoal:(l,s)=>s.z===0&&s.px===l.goal.x&&s.py===l.goal.y,
  instances:l=>l.holes.map((p,i)=>({id:'h'+i,label:'穴 '+p.label})),
  step(l,s,d,c={}){const p=target(l.layers[s.z],s,d);if(!p)return null;const i=l.holes.findIndex(q=>pos(q)===pos(p));if(i<0||c.blocked?.has('h'+i))return result(s,p);const z=1-s.z,land={x:p.x+(z===0?1:0),y:p.y};return result({...s,z},land,['h'+i],{path:[p,...(z===0?[land]:[])],msg:z===0?'上の階へ！ 右へ着地':'下の階へ'});},
  invariant(l,s){return [0,1].includes(s.z)?stand(l.layers[s.z],s):'階が不正です';},tests,
- // 上の階の穴は暗い穴、下の階の同じ場所は風が噴き上げる穴。ふちの輪の色で、上と下のつながる穴が分かる。下の階は暗い床
- draw(R,l,s,anim){const f=anim?.from,t=anim?anim.t:1,c=R.ctx,T=R.tile;
+ // 左が上の階、右が下の階。上の階の穴は暗い穴、下の階の同じ場所は風が噴き上げる穴。ふちの輪の色で、つながる穴が分かる。
+ // 自分のいない方の階には、同じ場所に点線の四角を出す（落ちる・上がる先が分かる）
+ draw(R,l,s,anim){
+  const f=anim?.from,t=anim?anim.t:1,at=(z,x)=>x+(z?l.side:0);
   if(f&&f.z===0&&s.z===1){
    // 落ちる手：穴まで歩き、小さくなって落ち、下の階で上から降りてくる
-   const p=anim.path.at(-1);
-   if(t<.6){floorOf(R,l,0,null);const u=Math.min(1,t/.35);who(R,f.px+(p.x-f.px)*u,f.py+(p.y-f.py)*u,t<.35?1:1-(t-.35)/.25,0,1);}
-   else{floorOf(R,l,1,null);const u=(t-.6)/.4;who(R,p.x,p.y,1,(1-u)*.5,u);}
+   const p=anim.path.at(-1);both(R,l,null);
+   if(t<.6){const u=Math.min(1,t/.35);who(R,f.px+(p.x-f.px)*u,f.py+(p.y-f.py)*u,t<.35?1:1-(t-.35)/.25,0,1);}
+   else{const u=(t-.6)/.4;who(R,at(1,p.x),p.y,1,(1-u)*.5,u);}
    return;}
   if(f&&f.z===1&&s.z===0){
    // 噴き上げる手：下の穴まで歩き、風で上の階へ飛ばされて、右へ1マスの所に着く
    const [p,land]=anim.path.slice(-2);
-   if(t<.45){const u=t/.45;floorOf(R,l,1,{x:p.x,y:p.y,power:u});who(R,f.px+(p.x-f.px)*u,f.py+(p.y-f.py)*u,1,0,1);}
-   else{const u=(t-.45)/.55;floorOf(R,l,0,{x:p.x,y:p.y,power:1-u});who(R,p.x+(land.x-p.x)*u,p.y+(land.y-p.y)*u,1,Math.sin(u*Math.PI)*.6,1);}
+   if(t<.45){const u=t/.45;both(R,l,{x:p.x,y:p.y,power:u,z:1});who(R,at(1,f.px+(p.x-f.px)*u),f.py+(p.y-f.py)*u,1,0,1);}
+   else{const u=(t-.45)/.55;both(R,l,{x:p.x,y:p.y,power:1-u,z:0});who(R,p.x+(land.x-p.x)*u,p.y+(land.y-p.y)*u,1,Math.sin(u*Math.PI)*.6,1);}
    return;}
-  floorOf(R,l,s.z,null);player(R);}
+  both(R,l,null);ring(R,at(1-s.z,R.px),R.py);R.player(at(s.z,R.px),R.py,R.facing,R.now);}
 };
-const hueOf=p=>p.label.charCodeAt(0)-65;
-// 階を1つ描く。blow は風が強く吹いている穴（{x,y,power}）
-function floorOf(R,l,z,blow){const c=R.ctx,T=R.tile,L=l.layers[z];
- R.wallsFrom(L.walls);ground(R,L);
- if(z===1){c.fillStyle='rgba(12,20,46,.34)';for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++)if(L.walls[y][x]||L.floors[y][x])c.fillRect(x*T,y*T,T,T);}
- else ends(R,l);
- for(const p of l.holes){const k=blow&&blow.x===p.x&&blow.y===p.y?blow.power:0;if(z===0){R.hole(p.x,p.y,hueOf(p));if(k)column(R,p,k);}else R.updraft(p.x,p.y,hueOf(p),R.now,k);}}
+// 色は9色。出口の G は穴の名前に使わないので、1つ詰める（9個の穴が全部ちがう色になる）
+const hueOf=p=>{const i=p.label.charCodeAt(0)-65;return i>6?i-1:i;};
+// 2つの階を並べて描く。blow は風が強く吹いている穴（{x,y,power,z}）
+function both(R,l,blow){const c=R.ctx,T=R.tile,wall=(x,y)=>x<=l.side?!!l.layers[0].walls[y]?.[x]:!!l.layers[1].walls[y]?.[x-l.side];
+ R.wallsFrom(wall);
+ l.layers.forEach((L,z)=>{const o=z?l.side:0;for(let y=0;y<l.h;y++)for(let x=z?1:0;x<L.w;x++){if(L.walls[y][x])R.wall(x+o,y);else if(L.floors[y][x])R.floor(x+o,y);}});
+ c.fillStyle='rgba(12,20,46,.34)';c.fillRect((l.side+.5)*T,0,(l.side+.5)*T,l.h*T);
+ c.fillStyle='#e8c878';c.fillRect((l.side+.5)*T-Math.max(1,T*.05),0,Math.max(2,T*.1),l.h*T);
+ ends(R,l);name(R,l.side/2,'上の階');name(R,l.side*1.5,'下の階');
+ for(const p of l.holes){const k=z=>blow&&blow.z===z&&blow.x===p.x&&blow.y===p.y?blow.power:0;
+  R.hole(p.x,p.y,hueOf(p));arrow(R,p.x+1,p.y);if(k(0))column(R,p,k(0));R.updraft(p.x+l.side,p.y,hueOf(p),R.now,k(1));}}
+// 階の名前。マスが小さい地図でも、字は小さくしない
+function name(R,x,t){const c=R.ctx,T=R.tile;c.save();c.fillStyle='#f3ead7';c.font='bold '+Math.max(12,T*.42)+'px sans-serif';c.textAlign='center';c.textBaseline='middle';c.fillText(t,(x+.5)*T,T*.45);c.restore();}
+// 上がった時に着く側の印（穴の右どなりの床の、左はしに小さい矢印）
+function arrow(R,x,y){const c=R.ctx,T=R.tile;c.save();c.strokeStyle='#8a5a1e';c.lineWidth=Math.max(1.5,T*.08);c.lineCap=c.lineJoin='round';c.beginPath();c.moveTo((x+.14)*T,(y+.36)*T);c.lineTo((x+.3)*T,(y+.52)*T);c.lineTo((x+.14)*T,(y+.68)*T);c.stroke();c.restore();}
+// 自分のいない方の階の、同じ場所の印（穴の輪とまぎれないように四角）
+function ring(R,x,y){const c=R.ctx,T=R.tile;c.save();c.strokeStyle='rgba(255,255,255,.8)';c.lineWidth=Math.max(1.5,T*.06);c.setLineDash([T*.14,T*.1]);c.strokeRect((x+.14)*T,(y+.14)*T,T*.72,T*.72);c.restore();}
 // 上の階の穴から噴き出す風の柱（飛ばされた手の間だけ）
 function column(R,p,k){const c=R.ctx,T=R.tile,cx=(p.x+.5)*T,cy=(p.y+.52)*T;c.save();
  c.globalAlpha=.45*k;c.fillStyle='#bfeaff';c.fillRect(cx-T*.24,cy-T*1.1,T*.48,T*1.1);
  c.globalAlpha=.75*k;c.fillStyle='#ffffff';c.fillRect(cx-T*.09,cy-T*1.1,T*.18,T*1.1);c.restore();}
 // 自分を、大きさ k・浮いた高さ lift（マス）・濃さ a で描く
 function who(R,x,y,k,lift,a){if(k<=.02||a<=0)return;const c=R.ctx,T=R.tile;c.save();c.globalAlpha=Math.min(1,a);
- c.translate((x+.5)*T,(y+.5)*T-lift*T);c.scale(k,k);c.translate(-(x+.5)*T,-(y+.5)*T);R.player(x,y,R.facing,R.now);c.restore();}K.register(mod);
-
-})(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
-
-(function(K){
-"use strict";
-function tests(T) {
- const l=mod.parse({map:['#########','#G......#','####D####','#S......#','#########']}), c={blocked:new Set()}, s={...mod.initial(l),px:4,py:3},before=JSON.stringify(s);
- const a=mod.step(l,s,'N',c); T.assert(a.state.closed===0 && a.state.entry===1,'戸口では閉じない');
- T.deepEqual(a.used,[],'戸口へ入るだけでは使ったことにしない');
- const back=mod.step(l,a.state,'S',c); T.strictEqual(back.state.closed,0,'元の部屋へ戻れば開いたまま');
- T.deepEqual(back.used,[],'戸口から引き返す手は使用に数えない');
- const b=mod.step(l,a.state,'N',c); T.strictEqual(b.state.closed,1,'向こうの部屋へ出ると閉じる');
- T.deepEqual(b.used,['d0'],'くぐって閉じる手だけ使用に数える');
- T.strictEqual(mod.step(l,b.state,'S',c),null,'閉じた戸口へ戻れない');
- T.strictEqual(mod.step(l,a.state,'E',c),null,'戸口から横へ抜けない');
- T.strictEqual(mod.step(l,s,'NE',c),null,'斜めに動けない');
- T.strictEqual(mod.step(l,s,'N',{blocked:new Set(['d0'])}),null,'禁止扉は最初から閉鎖する');
- const open=mod.step(l,a.state,'N',{blocked:new Set(),noClose:true}); T.assert(mod.step(l,open.state,'S',c),'閉鎖効果なしなら帰路が残る');
- T.deepEqual(open.used,[],'閉じない試験では使用を記録しない');
- T.strictEqual(JSON.stringify(s),before); T.deepEqual(mod.initial(l).closed,0);
- const last=mod.parse({map:['#########','####G####','####D####','####S####','#########']});
- let z=mod.step(last,mod.initial(last),'N',c).state; z=mod.step(last,z,'N',c).state;
- T.assert(mod.isGoal(last,z) && z.closed===1,'閉めてから出口を判定する');
- const two=mod.parse({map:['#########','#G......#','##D###D##','#S......#','#########']});
- let v=mod.step(two,{...mod.initial(two),px:2},'N',c).state; v=mod.step(two,v,'N',c).state;
- T.strictEqual(v.closed,1,'通った扉だけを閉じる');
- T.throws(()=>mod.parse({map:['#########','#SDDG####','#########']}),/安全床/,'扉同士を隣接させない');
- T.throws(()=>mod.parse({map:['#########','#G#######','#D#######','#D#######','#S#######','#########']}),/安全床/,'縦の連続扉も拒否する');
- const trap=mod.parse({map:['#########','#G.S.T.##','#########']});
- const approach=mod.step(trap,mod.initial(trap),'E',c);
- T.deepEqual(approach.used,[],'罠へ近づくだけでは使わない');
- const doorway=mod.step(trap,approach.state,'E',c);
- T.deepEqual(doorway.used,[],'罠の戸口ではまだ引き返せる');
- T.strictEqual(mod.step(trap,approach.state,'E',{blocked:new Set(['t0'])}),null,'罠の扉も禁止できる');
- T.deepEqual(mod.step(trap,doorway.state,'W',c).used,[],'罠から引き返せる間は使わない');
- const caught=mod.step(trap,doorway.state,'E',c);
- T.deepEqual(caught.used,['t0'],'罠も閉まった手だけ記録する');
- T.assert(!K.solve({...mod,initial:()=>caught.state},trap).found,'罠で閉じ込めた後は出口へ行けない');
- T.assert(K.solve({...mod,initial:()=>({...caught.state,closed:0})},trap).found,'罠は扉が閉まるから戻れなくなる');
- T.throws(()=>mod.parse({map:['#########','#G.SDT.##','#########']}),/安全床/,'普通の扉と罠も隣接させない');
- for(const def of mod.levels){
-  const level=mod.parse(def),all=K.solve(mod,level,{full:true});
-  T.assert(!all.limited,'使用記録を全状態で確かめる');
-  for(const st of all.states)for(const d of K.ORDER){
-   const r=mod.step(level,st,d,c);if(!r)continue;
-   const closedNow=level.doors.filter((p,i)=>!(st.closed&(1<<i))&&(r.state.closed&(1<<i))).map(p=>p.id);
-   T.deepEqual(r.used,closedNow,'すべての手で、閉まった扉だけを使用に数える');
-  }
- }
- T.strictEqual(mod.view.mode,'fit','選ぶ前に盤面全体のつながりを見せる');
-}
-
-const pos=p=>p.x+','+p.y;
-const floor=(l,x,y)=>!!l.floors[y]?.[x];
-function base(d){
- const l=K.parseMap(d.map);
- if(l.marks.S?.length!==1 || l.marks.G?.length!==1) throw Error('入口と出口は1つずつ必要です');
- return {...l,name:d.name};
-}
-function target(l,s,d){if(!K.DIRS[d])return null;const [dx,dy]=K.DIRS[d];const x=s.px+dx,y=s.py+dy;return floor(l,x,y)?{x,y}:null;}
-function result(s,p,used=[],extra={}){return {state:{...s,px:p.x,py:p.y},used,...extra};}
-function ground(R,l){for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++){if(l.walls[y][x])R.wall(x,y);else if(l.floors[y][x])R.floor(x,y);}}
-function ends(R,l){R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);}
-function player(R){R.player(R.px,R.py,R.facing,R.now);}
-function stand(l,s){return floor(l,s.px,s.py)?null:'床の外にいます';}
-
-const mod={id:'w3-5',world:3,stage:5,title:'くぐると閉まる扉の部屋えらび',kind:'マス目に直す',memo:'W3-5 くぐると閉まる扉の部屋えらび',view:{mode:'fit'},
- levels:[
-  {id:'basic',name:'基本',hint:'扉をくぐって向こうへ出ると、扉が閉まります。先の部屋を見て、出口までつながる方を選ぼう。',map:[
-   '###########',
-   '####G..####',
-   '####D######',
-   '##.T....T.#',
-   '######D####',
-   '###...S..##',
-   '###########'
-  ]},
-  {id:'hard',name:'難しく',hint:'出口に近づく方が、行き止まりかもしれません。扉の先の壁まで見て、通る部屋を選ぼう。',harder:'出口の方へ伸びる行き止まりの部屋を2つ置きました。先の壁と扉のつながりをたどり、右の部屋から上へ回る道を選びます。',map:[
-   '###########',
-   '###GD.....#',
-   '#######D###',
-   '###...#...#',
-   '#####T#...#',
-   '##..#.....#',
-   '##..###D###',
-   '##..T.D...#',
-   '#####D#...#',
-   '####.S.####',
-   '####...####',
-   '###########'
-  ]}
- ],
- parse(d){
-  const l=base(d),doors=[...(l.marks.D||[]).map((p,i)=>({...p,id:'d'+i})),...(l.marks.T||[]).map((p,i)=>({...p,id:'t'+i}))];
-  const safe=(x,y)=>floor(l,x,y)&&!doors.some(p=>p.x===x&&p.y===y);
-  l.doors=doors.map(p=>{
-   const ns=safe(p.x,p.y-1)&&safe(p.x,p.y+1)&&!floor(l,p.x-1,p.y)&&!floor(l,p.x+1,p.y);
-   const ew=safe(p.x-1,p.y)&&safe(p.x+1,p.y)&&!floor(l,p.x,p.y-1)&&!floor(l,p.x,p.y+1);
-   if(!ns&&!ew)throw Error('扉の両側に安全床と壁が必要です');
-   return {...p,axis:ns?'y':'x'};
-  });
-  if(l.doors.length>20)throw Error('扉が多すぎます');return l;
- },
- initial:l=>({px:l.start.x,py:l.start.y,closed:0,entry:0}),key:s=>[s.px,s.py,s.closed,s.entry].join(','),isGoal:(l,s)=>s.px===l.goal.x&&s.py===l.goal.y,
- instances:l=>l.doors.map((p,i)=>({id:p.id,label:'扉 '+(i+1)})),
- step(l,s,d,c={}){const p=target(l,s,d);if(!p)return null;const here=l.doors.findIndex(q=>q.x===s.px&&q.y===s.py),there=l.doors.findIndex(q=>pos(q)===pos(p));if(there>=0&&((s.closed&(1<<there))||c.blocked?.has(l.doors[there].id)))return null;
- let closed=s.closed,entry=0,used=[];
- if(here>=0){const q=l.doors[here];if((q.axis==='y'&&p.x!==q.x)||(q.axis==='x'&&p.y!==q.y))return null;const side=q.axis==='y'?Math.sign(p.y-q.y):Math.sign(p.x-q.x);if(side!==s.entry&&!c.noClose){if(c.blocked?.has(q.id))return null;closed|=1<<here;used=[q.id];}}
- if(there>=0){const q=l.doors[there];entry=q.axis==='y'?Math.sign(s.py-q.y):Math.sign(s.px-q.x);}
- return result({...s,closed,entry},p,used);},
- invariant(l,s){const i=l.doors.findIndex(p=>p.x===s.px&&p.y===s.py);return stand(l,s)||(i>=0&&(s.closed&(1<<i))?'閉じた扉と重なっています':null)||(i>=0&&![-1,1].includes(s.entry)?'戸口へ入った向きが不正です':null);},
- checks:{traps:['t0','t1'],trapsWhy:'扉だけで進む道を分けても、どちらを選んでも出口に着きます。先の壁を見て行き止まりを避ける問題にするため、くぐると戻れない扉を置きます。',custom(l,T){
-  const all=K.solve(mod,l,{full:true});
-  T.assert(!all.limited,'扉の選択を全状態で確かめきれません');
-  for(const id of mod.checks.traps){
-   let choice=false;
-   for(let i=0;i<all.states.length&&!choice;i++){
-    if(!all.reaches[i])continue;
-    for(const d of K.ORDER){
-     const r=mod.step(l,all.states[i],d,{blocked:new Set()});
-     if(!r?.used.includes(id))continue;
-     // 閉まる直前には解ける。閉鎖効果だけをなくせば、元の部屋へ戻れる。
-     const door=l.doors.findIndex(p=>p.id===id);
-     const retry=K.solve({...mod,initial:()=>({...r.state,closed:r.state.closed&~(1<<door)})},l);
-     choice=retry.found&&!retry.limited;
-     if(choice)break;
-    }
-   }
-   T.assert(choice,'閉まることで後戻りの判断が変わる罠ではありません: '+id);
-  }
-  return [];
- }},tests,
- // 扉は戸口のマスの真ん中に立つ金属の戸。開いている間は戸が左右の柱の近くまで引っこみ（真ん中があいて通れる）、くぐった後は閉まる（閉まる手の間に戸が出てくる）。
- // 戻れなくなる扉（罠）も、ふつうの扉と同じ絵（見た目では分からない）
- draw(R,l,s,anim){ground(R,l);ends(R,l);
-  // 扉は、自分が戸口を出てから閉まり始める
-  const u=anim?Math.max(0,Math.min(1,(anim.t-.35)/.65)):1,k=u*u*(3-2*u);
-  l.doors.forEach((p,i)=>{const now=s.closed&(1<<i)?1:0,was=anim&&anim.from.closed&(1<<i)?1:anim?0:now,o=1-(was+(now-was)*k);
-   sill(R,p,o,false);if(p.axis==='y')R.door(p.x,p.y-.5,'S',o*.72,4);else R.door(p.x-.5,p.y,'E',o*.72,4);sill(R,p,o,true);});
-  player(R);}
-};
-// 戸口の敷居：扉が出入りする溝の入った鉄の板（開いている時も、ここで扉が閉まると分かる）。
-// glow:true は扉を描いた後に呼び、開いている間だけ、あいた所の溝をだいだいに光らせる
-function sill(R,p,open,glow){const c=R.ctx,T=R.tile;c.save();c.translate((p.x+.5)*T,(p.y+.5)*T);if(p.axis==='x')c.rotate(Math.PI/2);
- if(glow){if(open>.5){c.globalAlpha=Math.min(1,(open-.5)*2);c.fillStyle='#5a3a10';c.fillRect(-T*.25,-T*.035,T*.5,T*.07);c.fillStyle='#ffc04a';c.fillRect(-T*.24,-T*.02,T*.48,T*.04);}c.restore();return;}
- c.fillStyle='rgba(30,22,12,.3)';c.fillRect(-T*.4,-T*.06,T*.8,T*.18);
- c.fillStyle='#3b3f4c';c.fillRect(-T*.4,-T*.09,T*.8,T*.18);
- c.fillStyle='#7d8598';c.fillRect(-T*.4,-T*.09,T*.8,Math.max(1,T*.03));
- c.fillStyle='#1c1f28';c.fillRect(-T*.38,-T*.02,T*.76,Math.max(1,T*.04));
- c.fillStyle='#c9ced8';for(const u of [-.3,0,.3])c.fillRect(T*u-T*.02,T*.045,T*.04,T*.03);
- c.restore();}K.register(mod);
+ c.translate((x+.5)*T,(y+.5)*T-lift*T);c.scale(k,k);c.translate(-(x+.5)*T,-(y+.5)*T);R.player(x,y,R.facing,R.now);c.restore();}
+mod.MUST=MUST;mod.without=without;mod.forks=forks;mod.shut=shut;mod.DECOY=DECOY;mod.naive=naive; // 受け入れの確かめ（tools/w3-4-clean-check.cjs）で使う
+K.register(mod);
 
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
 
@@ -3247,8 +3077,50 @@ assert.throws(() => lv(ROOM, 'N2E2S1'), /本家に無い/);
     });
     return error;
   }
+  // どの解き方でも要る手。g は扉の番号（gates の並び）。その手だけを禁止すると、出口へ行けない
+  const MUST={
+    s1:[['twice',0],['peek',0]],
+    s2:[['round',0],['twice',1]],
+    s3:[['aba',0,1],['back',0,1,1],['round',0],['twice',0]],
+    s4:[['abca',2,1,0],['peek',0],['round',2]],
+    s5:[['abcba',1,0,2],['abcba',1,2,0]]
+  };
+  // 手の見分け方：next(level,前の形,次の結果,覚え) が次の覚えを返し、'done' ならその手をした
+  const near=(l,g,s)=>{const o=l.gates[g],x=s.px-o.x,y=s.py-o.y;return x>=-1&&x<=0&&y>=-1&&y<=0;};
+  const inTurn=(name,...list)=>({name,next:(l,s,r,m)=>{const k=m+(r.turn?.gate===list[m]?1:0);return k===list.length?'done':k;}});
+  const HANDS={
+    twice:g=>inTurn('扉'+g+'を2回回す',g,g),
+    aba:(a,b)=>inTurn('扉'+a+'の後に扉'+b+'を回し、扉'+a+'へもどってまた回す',a,b,a),
+    abab:(a,b)=>inTurn('扉'+a+'と扉'+b+'を、かわるがわる2回ずつ回す',a,b,a,b),
+    abca:(a,b,c)=>inTurn('扉'+a+'の後に、扉'+b+'と扉'+c+'を順に回してから、扉'+a+'へもどってまた回す',a,b,c,a),
+    abcba:(a,b,c)=>inTurn('扉'+[a,b,c,b,a].join('→扉')+' と、行きと逆の順番でもどって回す',a,b,c,b,a),
+    back:(a,cw,b)=>({name:'扉'+a+'を回し、扉'+b+'の後で、扉'+a+'を逆へ回してもどす',next:(l,s,r,m)=>{
+      const t=r.turn;if(!t) return m;
+      if(m===0) return t.gate===a&&t.cw===!!cw?1:0;
+      if(m===1) return t.gate===b?2:1;
+      return t.gate===a&&t.cw!==!!cw?'done':2;
+    }}),
+    peek:g=>({name:'扉'+g+'を押して回したら、ほかの扉を回さずに、押す前のマスへ引き返す',next:(l,s,r,m)=>{
+      if(r.turn) return r.turn.gate===g?s.px+','+s.py:0;
+      return m&&m===r.state.px+','+r.state.py?'done':m;
+    }}),
+    round:g=>({name:'扉'+g+'を回した後、扉の外へ出て、ちがう角から入り直す',next:(l,s,r,m)=>{
+      const n=r.state,from=near(l,g,s),to=near(l,g,n);
+      if(r.turn?.gate===g) m=1;
+      if(!m) return 0;
+      if(from&&!to) return s.px+','+s.py;
+      if(!from&&to&&m!==1) return m===n.px+','+n.py?1:'done';
+      return m;
+    }})
+  };
+  // その手だけを禁止して、出口まで行けるか
+  const without=(level,kind,at)=>K.solve({...mod,
+    initial:l=>({...mod.initial(l),memo:0}),key:s=>mod.key(s)+'|'+s.memo,
+    step:(l,s,d,c)=>{const r=mod.step(l,s,d,c);if(!r) return null;const m=HANDS[kind](...at).next(l,s,r,s.memo);return m==='done'?null:{...r,state:{...r.state,memo:m}};}
+  },level);
   function custom(level) {
     const errors=[];
+    for(const [kind,...at] of MUST[level.id]||[]) {const r=without(level,kind,at);if(r.found||r.limited) errors.push('「'+HANDS[kind](...at).name+'」が無くても解けます');}
     level.gates.forEach(g=>{
       if([[g.x-1,g.y-1],[g.x,g.y-1],[g.x-1,g.y],[g.x,g.y]].some(([x,y])=>Door.isWall(level,x,y))) errors.push('軸の周囲4マスは床が必要です');
       for(let i=0;i<4;i++) for(let j=0;j<g.len[i];j++) {
@@ -3398,104 +3270,111 @@ assert.throws(() => lv(ROOM, 'N2E2S1'), /本家に無い/);
   }
 
 
-    return {ORDER,DIRS,parseLevel,parseArms,checkShape,tryMove,isGoal,stateKey,edgeMap,segEdge,isWall};
+  // 押したのに回らない時に、棒の通り道をふさいでいる壁（画面に×を出すため。回る時・扉に触れない時は空）
+  function blocking(level, st, dir) {
+    const d = ORDER.indexOf(dir), [dx, dy] = DIRS[dir], tx = st.px + dx, ty = st.py + dy, out = new Map();
+    if (isWall(level, tx, ty)) return [];
+    const hit = edgeMap(level, st.rot).get(crossedEdge(st.px, st.py, tx, ty));
+    if (!hit) return [];
+    const isCw = (hit.dir + 1) % 4 === d;
+    if (!isCw && (hit.dir + 3) % 4 !== d) return [];
+    const g = level.gates[hit.gate], table = isCw ? SWEEP_CW : SWEEP_ACW;
+    for (let i = 0; i < 4; i++) for (let j = 0; j < g.len[i]; j++) {
+      const [sx, sy] = table[(i + st.rot[hit.gate]) % 4][j], x = g.x + sx, y = g.y + sy;
+      if (!isWall(level, x, y)) continue;
+      // 斜めのマスで止まった時、棒が行き着く側の、棒のすぐ横のマスも壁なら、近い方のそのマスに×を出す
+      const near = sx === 1 && sy === -2 && isWall(level, g.x + 1, g.y - 1), by = near ? y + 1 : y;
+      out.set(x + ',' + by, { x, y: by });
+    }
+    return [...out.values()];
+  }
+
+    return {ORDER,DIRS,blocking,parseLevel,parseArms,checkShape,tryMove,isGoal,stateKey,edgeMap,segEdge,isWall};
   })();
   const mod = {
     id:'w3-6',world:3,stage:6,title:'回転扉',kind:'本家どおり',memo:'W3-6 回転扉',
-    view:{mode:'follow'}, levels: [
+    clean:true,view:{mode:'follow',whole:true},levels:[
   {
-    "name": "基本",
-    "hint": "下の入口から上の出口へ。扉の棒を横から押すと、扉が回ってそのまま通れます。どの扉も回さないと進めません。",
-    "map": [
-      "#########",
-      "#G#######",
-      "#..######",
-      "#....#..#",
-      "#.......#",
-      "#####..##",
-      "######S##",
-      "#########"
+    id:'s1',name:'ステージ1',
+    hint:'扉の棒を横から押すと、扉が90度回って、そのまま通れます。壁がじゃまで回らない時は、その壁に×が出ます。扉は、何度でも回せます。',
+    map:[
+      '######',
+      '###G##',
+      '##..##',
+      '#....#',
+      '##S.##',
+      '######'
     ],
-    "gates": [
-      {
-        "x": 2,
-        "y": 3,
-        "arms": "E1S1W1"
-      },
-      {
-        "x": 4,
-        "y": 4,
-        "arms": "N1E1S1"
-      },
-      {
-        "x": 6,
-        "y": 5,
-        "arms": "E1S1W1"
-      }
-    ],
-    "id": "basic"
+    gates:[{x:3,y:3,arms:'E1S2W1'}]
   },
   {
-    "name": "難しく",
-    "hint": "扉が続きます。押す向きをまちがえると、回り道になるよ。行きどまったら「1手もどす」。",
-    "map": [
-      "#########",
-      "#G#######",
-      "#..######",
-      "#.....#.#",
-      "#.......#",
-      "######..#",
-      "#.......#",
-      "#.......#",
-      "#..######",
-      "#.....#.#",
-      "#.......#",
-      "######..#",
-      "######S##",
-      "#########"
+    id:'s2',name:'ステージ2',
+    hint:'扉は、回した向きのまま残ります。同じ扉でも、ちがう角から入ると、どうなるでしょう？',
+    harder:'扉が2つになります。扉を1回回しただけでは出口へ進めず、いったん扉の外へ出て、ちがう角から入り直す考えが新しく要ります。',
+    map:[
+      '#########',
+      '######.G#',
+      '###.....#',
+      '##S.##..#',
+      '#...##..#',
+      '#...#####',
+      '##.######',
+      '#########'
     ],
-    "gates": [
-      {
-        "x": 2,
-        "y": 3,
-        "arms": "N1E1W1"
-      },
-      {
-        "x": 5,
-        "y": 4,
-        "arms": "N1E1S1"
-      },
-      {
-        "x": 7,
-        "y": 6,
-        "arms": "N1E1W1"
-      },
-      {
-        "x": 4,
-        "y": 7,
-        "arms": "N1E1S1"
-      },
-      {
-        "x": 2,
-        "y": 8,
-        "arms": "N1E1W1"
-      },
-      {
-        "x": 5,
-        "y": 10,
-        "arms": "N1E1S1"
-      },
-      {
-        "x": 7,
-        "y": 11,
-        "arms": "N1E1W1"
-      }
+    gates:[{x:7,y:3,arms:'N2W1'},{x:3,y:5,arms:'N2S1W1'}]
+  },
+  {
+    id:'s3',name:'ステージ3',
+    hint:'通れない扉は、棒がどの向きなら回るでしょう？ 1つの扉を回すと、もう1つの扉へ行ける道も変わります。',
+    harder:'1つの扉だけでは片づかず、別の扉を回してから前の扉へもどり、行きと逆に回す考えが新しく要ります。',
+    map:[
+      '#########',
+      '###....G#',
+      '##..#...#',
+      '#....#..#',
+      '##S....##',
+      '#########'
     ],
-    "id": "hard",
-    "harder": "扉が3つから7つに増え、押す向きを考える場所が続きます。"
+    gates:[{x:3,y:3,arms:'N1S2W1'},{x:7,y:3,arms:'N2S1W1'}]
+  },
+  {
+    id:'s4',name:'ステージ4',
+    hint:'扉は3つ。1つ回すと、通れるようになる所と、通れなくなる所があります。次に通りたい扉は、今どちらを向いていますか？',
+    harder:'扉が3つになり、間に2つの扉をはさんで最初の扉へもどる考えが新しく要ります。下の扉は、通るためでなく、向きを変えるためだけに回す時があります。',
+    map:[
+      '#########',
+      '##.######',
+      '#...#####',
+      '#.S....##',
+      '##.###.G#',
+      '##.##...#',
+      '##..##..#',
+      '#......##',
+      '##..#####',
+      '#########'
+    ],
+    gates:[{x:3,y:7,arms:'N1E1S2'},{x:7,y:6,arms:'N2S1W1'},{x:3,y:3,arms:'E1S1W2'}]
+  },
+  {
+    id:'s5',name:'ステージ5',
+    hint:'出口の前の扉は、どの向きなら通れるでしょう？ その向きにするには、ほかの扉がどうなっていればよいでしょう？',
+    harder:'3つの扉の用事が入れ子になります。いちばん先に回した扉を、いちばん最後にもう一度回す順番を、出口の側から考えます。',
+    map:[
+      '##########',
+      '###.######',
+      '###...####',
+      '##....####',
+      '###.....S#',
+      '##..##...#',
+      '#...###..#',
+      '##G.....##',
+      '##########'
+    ],
+    gates:[{x:3,y:7,arms:'N2E1S1'},{x:8,y:6,arms:'N2S1W1'},{x:4,y:3,arms:'E2S2'}]
   }
 ],
-    parse:Door.parseLevel,
+    MUST,HANDS,without,
+    parse:def=>Object.assign(Door.parseLevel(def),{id:def.id}),
     initial:level=>({px:level.start.x,py:level.start.y,rot:level.gates.map(()=>0)}),
     key:Door.stateKey,isGoal:Door.isGoal,
     instances:level=>level.gates.map((g,i)=>({id:'g'+i,label:'扉 ('+g.x+','+g.y+')'})),
@@ -3505,7 +3384,8 @@ assert.throws(() => lv(ROOM, 'N2E2S1'), /本家に無い/);
       if(!next || (next.turn && ctx.blocked?.has('g'+next.turn.gate))) return null;
       return {state:{px:next.px,py:next.py,rot:next.rot},used:next.turn?['g'+next.turn.gate]:[],turn:next.turn};
     },
-    tests,invariant,checks:{custom},
+    stuck:Door.blocking,
+    tests,invariant,checks:{custom,emptyRun:7,emptyRunWhy:'扉どうしは、棒の長さの和（長い棒どうしなら4マス）以上離す決まりなので、3つの扉を輪につなぐと、扉から扉へ歩く所が長くなります。その間は一本道か、扉の選び方を考える分かれ道で、寄り道の部屋はありません。ステージ1〜4は5手まで。'},
     draw(R,level,st,anim) {
       const ctx=R.ctx,tile=R.tile,DIRV=K.DIRS,roundRect=R.roundRect;
   // 回転扉：床の格子の角に立つ鉄の軸と、そこから床の境目に沿って伸びる木の棒（鉄の帯と、先に鉄のふた）。
@@ -3562,120 +3442,17 @@ assert.throws(() => lv(ROOM, 'N2E2S1'), /本家に無い/);
         drawGate(i,st.rot[i],angle);
       });
       R.player(R.px,R.py,R.facing,R.now);
+      // 回らなかった時：棒の先が当たる壁に、赤い色と×（見た目は、足場のジムの「ぶつかる所の印」と同じ）
+      for(const p of R.stuck||[]) {
+        const x=p.x*tile,y=p.y*tile,a=tile*.3;
+        ctx.save(); ctx.fillStyle='rgba(214,48,49,.42)'; ctx.fillRect(x+tile*.06,y+tile*.06,tile*.88,tile*.88); ctx.lineCap='round';
+        for(const [w,color] of [[.2,'rgba(60,8,8,.85)'],[.11,'#ffe1dc']]) { ctx.strokeStyle=color; ctx.lineWidth=tile*w; ctx.beginPath(); ctx.moveTo(x+a,y+a); ctx.lineTo(x+tile-a,y+tile-a); ctx.moveTo(x+tile-a,y+a); ctx.lineTo(x+a,y+tile-a); ctx.stroke(); }
+        ctx.restore();
+      }
     }
   };
   K.register(mod);
 })(typeof window !== 'undefined' ? window.Karakuri : require('../core/core.js'));
-
-(function(K){
-"use strict";
-function tests(T) {
- const d={map:['###########','#........G#','#.........#','#.........#','#S.a.b....#','###########'],rings:[{x:1,y:1,color:'a',mask:3},{x:4,y:1,color:'a',mask:3},{x:7,y:1,color:'b',mask:3}]};
- const l=mod.parse(d),c={blocked:new Set()},s={...mod.initial(l),px:2,py:4},before=JSON.stringify(s);
- const a=mod.step(l,s,'E',c); T.deepEqual(a.state.rot,[1,1,0],'同色を同時に1段階動かし別色は動かさない');
- T.strictEqual(mask(l.rings[0],a.state.rot[0]),6,'連続した像を同時に更新する');
- let z=a.state; for(let i=0;i<3;i++){z=mod.step(l,z,'W',c).state;z=mod.step(l,z,'E',c).state;}
- T.deepEqual(z.rot,[0,0,0],'4回で位置と向きが戻る');
- const fixed=mod.step(l,s,'E',{blocked:new Set(['r0'])}); T.deepEqual(fixed.state.rot,[0,1,0],'固定した輪以外は回る');
- const walk=mod.step(l,{...s,px:2,py:3},'N',c); T.assert(walk && walk.state.py===2 && walk.state.rot[0]===0,'矢印は人を運ばない');
- T.strictEqual(mod.step(l,{...s,px:1,py:2},'N',c),null,'像は押せない');
- const full=mod.parse({...d,rings:[{x:1,y:1,color:'a',mask:15}]});
- T.strictEqual(mask(full.rings[0],1),15,'全埋まりの輪は空きが生じない');
- const three=mod.parse({...d,rings:d.rings.map(r=>({...r,color:'a'}))});
- T.deepEqual(mod.step(three,{...mod.initial(three),px:2,py:4},'E',c).state.rot,[1,1,1],'同色の3輪が連動する');
- T.throws(()=>mod.parse({...d,rings:[{x:0,y:1,color:'a',mask:3}]}),/床/);
- T.throws(()=>mod.parse({...d,rings:[{x:2,y:3,color:'a',mask:3}]}),/重な/);
- T.throws(()=>mod.parse({...d,rings:[{x:1,y:1,color:'a',mask:3},{x:2,y:2,color:'a',mask:3}]}),/重な/,'輪同士が1マスでも共有したら拒否する');
- T.strictEqual(JSON.stringify(s),before); T.strictEqual(mod.step(l,s,'NE',c),null);
-}
-
-const pos=p=>p.x+','+p.y;
-const floor=(l,x,y)=>!!l.floors[y]?.[x];
-function base(d){
- const l=K.parseMap(d.map);
- if(l.marks.S?.length!==1 || l.marks.G?.length!==1) throw Error('入口と出口は1つずつ必要です');
- return {...l,name:d.name};
-}
-function target(l,s,d){if(!K.DIRS[d])return null;const [dx,dy]=K.DIRS[d];const x=s.px+dx,y=s.py+dy;return floor(l,x,y)?{x,y}:null;}
-function result(s,p,used=[],extra={}){return {state:{...s,px:p.x,py:p.y},used,...extra};}
-function ground(R,l){for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++){if(l.walls[y][x])R.wall(x,y);else if(l.floors[y][x])R.floor(x,y);}}
-function ends(R,l){R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);}
-function player(R){R.player(R.px,R.py,R.facing,R.now);}
-function stand(l,s){return floor(l,s.px,s.py)?null:'床の外にいます';}
-
-// 輪の順は左上→左下→右下→右上（反時計回り）。
-const cells=r=>[{x:r.x,y:r.y},{x:r.x,y:r.y+1},{x:r.x+1,y:r.y+1},{x:r.x+1,y:r.y}];
-function mask(r,rot){return ((r.mask<<rot)|(r.mask>>(4-rot)))&15;}
-function occupied(l,s,x,y){return l.rings.some((r,i)=>cells(r).some((p,j)=>p.x===x&&p.y===y&&(mask(r,s.rot[i])&(1<<j))));}
-const mod={id:'w3-7',world:3,stage:7,input:{queue:'drop'},title:'色スイッチで輪を回る像',kind:'本家どおり',memo:'W3-7 色スイッチで輪を回る像',view:{mode:'follow'},
- levels:[{"id":"basic","name":"基本","hint":"色の床に乗ると、同じ色の輪の像が1マス回ります。床から降りて乗り直すと、もう1回動くよ。","map":["#########","#########","####G####","###..####","###..####","###.a..##","###S...##","#########"],"rings":[{"x":3,"y":3,"color":"a","mask":6}]},{"id":"hard","name":"難しく","hint":"同じ色の輪は一緒に回ります。両方の空きが、通り道につながるように合わせよう。","harder":"同じ色の2つの輪を連動させました。下の輪を通すと上の輪がふさがるので、間の床で空きを合わせ直します。","map":["#########","####G####","###..####","###..####","####a.###","####...##","###..####","###..####","###.a..##","###S...##","#########"],"rings":[{"x":3,"y":2,"color":"a","mask":9},{"x":3,"y":6,"color":"a","mask":6}]}],
- parse(d){const l=base(d);l.switches=['a','b','c','d','e'].flatMap(color=>(l.marks[color]||[]).map(p=>({...p,color})));l.rings=(d.rings||[]).map(r=>({...r}));const used=new Set();for(const r of l.rings){if(!Number.isInteger(r.mask)||r.mask<1||r.mask>15||!l.switches.some(s=>s.color===r.color))throw Error('輪の像か色が不正です');for(const p of cells(r)){if(!floor(l,p.x,p.y))throw Error('輪の4マスは床が必要です');if(used.has(pos(p))||[l.start,l.goal,...l.switches].some(q=>pos(q)===pos(p)))throw Error('輪が重なっています');used.add(pos(p));}}return l;},
- initial:l=>({px:l.start.x,py:l.start.y,rot:l.rings.map(()=>0)}),key:s=>[s.px,s.py,...s.rot].join(','),isGoal:(l,s)=>s.px===l.goal.x&&s.py===l.goal.y,
- instances:l=>[...l.rings.map((r,i)=>({id:'r'+i,label:'輪 '+(i+1)})),...l.switches.map((p,i)=>({id:'s'+i,label:'色の床 '+(i+1)}))],
- step(l,s,d,c={}){const p=target(l,s,d);if(!p||occupied(l,s,p.x,p.y))return null;const i=l.switches.findIndex(q=>pos(q)===pos(p)),rot=s.rot.slice(),used=[];if(i>=0&&!c.blocked?.has('s'+i)){used.push('s'+i);l.rings.forEach((r,j)=>{if(r.color===l.switches[i].color&&!c.blocked?.has('r'+j)){rot[j]=(rot[j]+1)%4;used.push('r'+j);}});}return result({...s,rot},p,used);},
- invariant(l,s){return stand(l,s)|| (s.rot.length!==l.rings.length||s.rot.some(v=>!Number.isInteger(v)||v<0||v>3)?'輪の向きが不正です':null)||(occupied(l,s,s.px,s.py)?'像と重なっています':null);},tests,
- // 色の床は、輪と同じ色の押す床のボタン（乗っている間だけ沈む）。輪は4マスを通る丸い溝で、真ん中の丸い台と溝の矢印が輪の色。
- // 矢印は像が回る向き。像は石の台に乗った石の頭で、次に進む向きを向く。回す手の間は、像が溝に沿って次のマスへすべる
- draw(R,l,s,anim){ground(R,l);ends(R,l);const f=anim?.from,k=anim?anim.e:1;
-  l.switches.forEach(p=>{const on=st=>st&&st.px===p.x&&st.py===p.y?1:0,now=on(s),was=f?on(f):now;R.plate(p.x,p.y,was+(now-was)*k,HUE[p.color]);});
-  l.rings.forEach(r=>track(R,r,R.now));
-  // 像（上の行から順に描く）
-  const list=[];
-  l.rings.forEach((r,i)=>{const was=f?f.rot[i]:s.rot[i],step=((s.rot[i]-was)%4+4)%4;
-   for(let j=0;j<4;j++)if(mask(r,s.rot[i])&(1<<j)){const from=(j-step+4)%4,a=ANGLE[from]-Math.PI/2*step*k;
-    list.push({x:r.x+1+Math.cos(a)*SQ-.5,y:r.y+1+Math.sin(a)*SQ-.5,dir:FACE[j],hue:HUE[r.color]});}});
-  list.sort((a,b)=>a.y-b.y).forEach(q=>statue(R,q.x,q.y,q.dir,q.hue));
-  player(R);}
-};
-// 色の床の文字と、組の色（a だいだい・b 青・c 緑・d 赤むらさき・e 赤）
-const HUE={a:4,b:0,c:2,d:1,e:3};
-// 輪の4マスの真ん中の、輪の中心から見た向き（左上・左下・右下・右上）と、そこにいる像が次に進む向き
-const SQ=Math.SQRT1_2,ANGLE=[-Math.PI*.75,Math.PI*.75,Math.PI*.25,-Math.PI*.25],FACE=['S','E','N','W'];
-// 輪：4マスの真ん中を通る丸い溝。輪の色の細い線と、像が回る向きの矢じり4つ。真ん中に輪の色の丸い台
-function track(R,r,now){const c=R.ctx,T=R.tile,cx=(r.x+1)*T,cy=(r.y+1)*T,rad=SQ*T,H=['#5cc4ff','#ff7ad8','#5cf0a0','#ff6b55','#ffc04a'][HUE[r.color]];
- c.save();c.lineCap='round';
- c.strokeStyle='rgba(70,52,30,.45)';c.lineWidth=T*.26;c.beginPath();c.arc(cx,cy,rad,0,Math.PI*2);c.stroke();
- c.strokeStyle='rgba(40,28,14,.5)';c.lineWidth=T*.16;c.beginPath();c.arc(cx,cy,rad,0,Math.PI*2);c.stroke();
- c.strokeStyle=H;c.lineWidth=Math.max(1.5,T*.05);c.beginPath();c.arc(cx,cy,rad,0,Math.PI*2);c.stroke();
- // 矢じり（像が回る向き。画面では左回り）。ゆっくり光が流れる
- const glow=Math.floor(now/320)%4;
- for(let i=0;i<4;i++){const a=Math.PI-i*Math.PI/2,x=cx+Math.cos(a)*rad,y=cy+Math.sin(a)*rad,vx=Math.sin(a),vy=-Math.cos(a),nx=Math.cos(a),ny=Math.sin(a),s=T*.15;
-  c.beginPath();c.moveTo(x+vx*s,y+vy*s);c.lineTo(x-vx*s*.6+nx*s*.8,y-vy*s*.6+ny*s*.8);c.lineTo(x-vx*s*.6-nx*s*.8,y-vy*s*.6-ny*s*.8);c.closePath();
-  c.fillStyle='#2a2018';c.lineWidth=T*.06;c.lineJoin='round';c.strokeStyle='#2a2018';c.stroke();c.fillStyle=i===glow?'#ffffff':H;c.fill();}
- c.fillStyle='rgba(30,20,10,.35)';c.beginPath();c.arc(cx+T*.02,cy+T*.04,T*.15,0,Math.PI*2);c.fill();
- c.fillStyle='#3a3226';c.beginPath();c.arc(cx,cy,T*.14,0,Math.PI*2);c.fill();
- c.fillStyle=H;c.beginPath();c.arc(cx,cy,T*.1,0,Math.PI*2);c.fill();
- c.fillStyle='rgba(255,255,255,.5)';c.beginPath();c.arc(cx-T*.03,cy-T*.035,T*.035,0,Math.PI*2);c.fill();
- c.restore();}
-// 像：四角い石の台（上の面と手前の面）に、丸い石の頭。dir の向きに目を向ける（上を向く時は後ろ頭）。胸に輪の色の石
-function statue(R,x,y,dir,h){const c=R.ctx,T=R.tile,X=x*T,Y=y*T,cx=X+T/2,[fx,fy]=K.DIRS[dir],H=['#5cc4ff','#ff7ad8','#5cf0a0','#ff6b55','#ffc04a'][h];
- c.save();
- c.fillStyle='rgba(30,22,12,.35)';c.beginPath();c.ellipse(cx+T*.03,Y+T*.88,T*.36,T*.08,0,0,Math.PI*2);c.fill();
- // 台
- c.fillStyle='#5e5a54';c.fillRect(X+T*.14,Y+T*.62,T*.72,T*.24);
- c.fillStyle='#9a958b';c.fillRect(X+T*.14,Y+T*.48,T*.72,T*.16);
- c.fillStyle='rgba(255,255,255,.3)';c.fillRect(X+T*.14,Y+T*.48,T*.72,Math.max(1,T*.025));
- c.strokeStyle='#3c3934';c.lineWidth=Math.max(1,T*.03);c.strokeRect(X+T*.14,Y+T*.48,T*.72,T*.38);
- c.fillStyle='#4a4741';c.fillRect(X+T*.14,Y+T*.7,T*.72,Math.max(1,T*.025));
- // 肩と頭
- c.fillStyle='#8a857b';c.beginPath();c.ellipse(cx,Y+T*.5,T*.26,T*.12,0,0,Math.PI*2);c.fill();
- c.fillStyle='#b4afa4';c.beginPath();c.ellipse(cx,Y+T*.47,T*.23,T*.09,0,Math.PI,0);c.fill();
- const hx=cx,hy=Y+T*.3,r=T*.19;
- c.fillStyle='#7d786f';c.beginPath();c.arc(hx,hy+T*.02,r,0,Math.PI*2);c.fill();
- c.fillStyle='#bcb7ac';c.beginPath();c.arc(hx,hy,r,0,Math.PI*2);c.fill();
- c.fillStyle='rgba(255,255,255,.4)';c.beginPath();c.ellipse(hx-r*.4,hy-r*.45,r*.28,r*.16,0,0,Math.PI*2);c.fill();
- c.strokeStyle='#4a463f';c.lineWidth=Math.max(1,T*.025);c.beginPath();c.arc(hx,hy,r,0,Math.PI*2);c.stroke();
- // 目（向いている方）
- c.fillStyle='#2b2722';
- if(fy>0){for(const s of [-1,1])c.fillRect(hx+s*r*.38-r*.13,hy+r*.05,r*.26,r*.16);c.fillRect(hx-r*.06,hy+r*.3,r*.12,r*.22);}
- else if(fx){c.fillRect(hx+fx*r*.55-r*.13,hy+r*.05,r*.26,r*.16);c.fillRect(hx+fx*r*.78-r*.06,hy+r*.3,r*.14,r*.12);}
- else{c.fillStyle='#8f8a80';c.fillRect(hx-r*.5,hy+r*.1,r,Math.max(1,T*.025));}
- // 胸の石（輪の色）
- c.fillStyle='#2a2018';c.beginPath();c.moveTo(cx,Y+T*.52);c.lineTo(cx+T*.075,Y+T*.6);c.lineTo(cx,Y+T*.68);c.lineTo(cx-T*.075,Y+T*.6);c.closePath();c.fill();
- c.fillStyle=H;c.beginPath();c.moveTo(cx,Y+T*.54);c.lineTo(cx+T*.05,Y+T*.6);c.lineTo(cx,Y+T*.66);c.lineTo(cx-T*.05,Y+T*.6);c.closePath();c.fill();
- c.restore();}K.register(mod);
-
-})(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
 
 (function(K){
 "use strict";
@@ -3694,11 +3471,12 @@ function tests(T) {
  T.assert(!open(l,all,0,new Set(['i0'])),'無効区画は開放しない');
  T.strictEqual(mod.step(l,{...s,px:1,py:2},'N',c),null,'未開放の階段へ入れない');
  T.strictEqual(JSON.stringify(s),before,'元の状態を変えない');
- const multi=mod.parse(mod.levels[1]); const v=mod.initial(multi); const filled={...v,seen:multi.regions.map(r=>r.full)};
+ const two={map:['###########','#####G#####','#####22####','#####22####','#####22####','######T####','##111#11###','##111111###','###S#######','###########'],stairs:[{x:6,y:5,region:'1'},{x:5,y:1,region:'2'}]}; // 区画が2つの、試験用の地図
+ const multi=mod.parse(two); const v=mod.initial(multi); const filled={...v,seen:multi.regions.map(r=>r.full)};
  const ice=multi.regions.at(-1).cells[0]; const near=K.ORDER.map(d=>({d,x:ice.x-K.DIRS[d][0],y:ice.y-K.DIRS[d][1]})).find(p=>floor(multi,p.x,p.y));
  T.deepEqual(mod.step(multi,{...filled,px:near.x,py:near.y},near.d,c).state,v,'最終区画の落下でも全区画を戻す');
  T.throws(()=>mod.parse({...d,map:['#########','#G......#','#.1..1..#','#S11....#','#########']}),/つなが/,'離れた氷を同じ区画にしない');
- T.throws(()=>mod.parse({...mod.levels[1],stairs:[{x:4,y:5,region:'1'},{x:4,y:5,region:'2'}]}),/重な/,'階段を重ねない');
+ T.throws(()=>mod.parse({...two,stairs:[{x:4,y:5,region:'1'},{x:4,y:5,region:'2'}]}),/重な/,'階段を重ねない');
  const disabled=mod.step(l,s,'E',{blocked:new Set(['i0'])});
  T.assert(disabled.state.seen[0]===4 && disabled.used.length===0,'無効区画でも氷はひびになるが開放効果は使わない');
 }
@@ -3708,7 +3486,7 @@ const floor=(l,x,y)=>!!l.floors[y]?.[x];
 function base(d){
  const l=K.parseMap(d.map);
  if(l.marks.S?.length!==1 || l.marks.G?.length!==1) throw Error('入口と出口は1つずつ必要です');
- return {...l,name:d.name};
+ return {...l,def:d,name:d.name};
 }
 function target(l,s,d){if(!K.DIRS[d])return null;const [dx,dy]=K.DIRS[d];const x=s.px+dx,y=s.py+dy;return floor(l,x,y)?{x,y}:null;}
 function result(s,p,used=[],extra={}){return {state:{...s,px:p.x,py:p.y},used,...extra};}
@@ -3717,9 +3495,49 @@ function player(R){R.player(R.px,R.py,R.facing,R.now);}
 function stand(l,s){return floor(l,s.px,s.py)?null:'床の外にいます';}
 
 function open(l,s,i,blocked=new Set()){return s.seen[i]===l.regions[i].full&&!blocked.has('i'+i);}
-const mod={id:'w3-8',world:3,stage:8,input:{queue:'drop'},title:'一筆書きの割れる氷',kind:'本家どおり',memo:'W3-8 一筆書きの割れる氷',view:{mode:'follow'},
- levels:[{"id":"basic","name":"基本","hint":"氷を全部1回ずつ踏むと、出口の前の階段が開きます。ひびのある氷へ戻ると、入口からやり直しです。","map":["#########","####G####","###11####","###11####","###11####","###S#####","#########"],"stairs":[{"x":4,"y":1,"region":"1"}]},
- {id:'hard',name:'難しく',hint:'細いつなぎ目を渡る前に、手前の氷を踏み切ろう。最後の氷は階段のとなりに残そう。',harder:'最初の区画は、広い氷と小さい氷を細いつなぎ目で結びました。先に渡ると手前に戻れず、踏む順番を考える必要があります。',map:['###########','#####G#####','#####22####','#####22####','#####22####','######T####','##111#11###','##111111###','###S#######','###########'],stairs:[{x:6,y:5,region:'1'},{x:5,y:1,region:'2'}]}],
+// ---- どの解き方でも要る手 ----
+// その手を禁止すると解けなくなることを、checks.custom が確かめる。足場＝何度でも歩ける床のまとまり（入口・ふつうの床・開いた前の階段）
+const KEEP='階段のとなりの氷を残して、いったん横を通り過ぎる',DIP='足場から氷を1枚だけ踏んで、同じ足場へすぐもどる',BACK='入口の足場へもどって、別の氷へ出直す',LOOP='氷を2枚以上たどって、前にいた足場へ帰る',
+ AGAIN='入口でない同じ足場に2回入って、そこから何度も出直す',TWO='1枚だけ踏んですぐもどる往復を、別々の2つの足場で使う';
+const MUST={s1:[KEEP],s2:[KEEP,DIP],s3:[KEEP,BACK],s4:[KEEP,DIP,LOOP,AGAIN],s5:[KEEP,DIP,TWO]};
+const around=p=>K.ORDER.map(d=>({x:p.x+K.DIRS[d][0],y:p.y+K.DIRS[d][1]}));
+const count=n=>{let c=0;while(n){n&=n-1;c++;}return c;};
+// 地図の見取り：足場ごとの番号 hub、階段のとなりの氷 ends
+function survey(l){
+ const hub=new Map(),fixed=(x,y)=>floor(l,x,y)&&!l.iceAt.has(x+','+y)&&!(x===l.goal.x&&y===l.goal.y);let n=0;
+ for(let y=0;y<l.h;y++)for(let x=0;x<l.w;x++){if(!fixed(x,y)||hub.has(x+','+y))continue;const q=[{x,y}];hub.set(x+','+y,n);for(const p of q)for(const o of around(p))if(fixed(o.x,o.y)&&!hub.has(pos(o))){hub.set(pos(o),n);q.push(o);}n++;}
+ const ends=l.regions.map((r,i)=>around(r.stair).reduce((m,p)=>{const a=l.iceAt.get(pos(p));return a&&a.i===i?m|a.bit:m;},0));
+ return {hub,ends};
+}
+// その手を禁止した遊び（hubs：もどった足場の集まり（TWO では往復した足場の集まり）、from：今の氷へ出てきた足場。その手を調べる時だけ、形の名前にも足す）。
+//   AGAIN では、足場から1枚だけ踏んですぐもどる往復は、もどった回数に入れない
+function without(l,name){
+ const v=survey(l),entry=l.regions.map((r,i)=>v.hub.get(pos(i?l.regions[i-1].stair:l.start))),mark=name===AGAIN||name===LOOP||name===TWO?s=>'|'+s.hubs+'|'+s.from:name===DIP?s=>'|'+s.from:()=>'';
+ return {...mod,initial:a=>({...mod.initial(a),hubs:name===LOOP?1<<entry[0]:0,from:-1}),key:s=>mod.key(s)+mark(s),step(a,s,d,c){
+  const r=mod.step(a,s,d,c);if(!r||r.path)return null; // 割れる手は入口へ戻るだけなので、解けるかには関わらない
+  const here=a.iceAt.get(pos({x:s.px,y:s.py})),to={x:r.state.px,y:r.state.py},ice=a.iceAt.get(pos(to)),i=a.regions.findIndex((_,j)=>!open(a,s,j));let {hubs,from}=s;
+  if(ice)from=here?-1:v.hub.get(pos({x:s.px,y:s.py}));
+  if(i>=0){const left=a.regions[i].full&~s.seen[i],next=around({x:s.px,y:s.py}).reduce((m,p)=>{const q=a.iceAt.get(pos(p));return q&&q.i===i&&(left&q.bit)?m|q.bit:m;},0),went=ice&&ice.i===i?ice.bit:0;
+   if(name===KEEP&&count(left)>1&&(next&v.ends[i])&&!(went&v.ends[i]))return null;
+  }
+  if(here&&v.hub.has(pos(to))&&i>=0){const h=v.hub.get(pos(to)),st=a.stairAt.get(pos(to));if(st===undefined||here.i>st){if(name===BACK&&h===entry[i]||name===DIP&&h===s.from||name===LOOP&&h!==s.from&&(hubs>>h&1)||name===TWO&&h===s.from&&(hubs&~(1<<h))||name===AGAIN&&h!==entry[i]&&h!==s.from&&(hubs>>h&1))return null;if(name!==TWO||h===s.from)hubs|=1<<h;}}
+  return {...r,state:{...r.state,hubs,from}};
+ }};
+}
+const mod={id:'w3-8',world:3,stage:8,input:{queue:'drop'},title:'一筆書きの割れる氷',kind:'本家どおり',memo:'W3-8 一筆書きの割れる氷',clean:true,view:{mode:'follow',whole:true},
+ // 5つのステージ（2027-01-01 作り直し）。地図は tools/w3-8-clean-search.cjs で探し、1手ずつ読んで選んだ。上の MUST の手が、どの解き方でも要る
+ //   確かめ：node tools/w3-8-clean-check.cjs
+ levels:[
+  {id:'s1',name:'ステージ1',grade:2,gradeWhy:'氷を踏む1手ごとに点が付き、物差しでは5つとも段5になるので、本当の分かれ道の数で決めた（3か所）',hint:'氷を全部1回ずつ踏むと、出口が開きます。同じ氷を2回踏むと割れて、入口からやり直しです（手数は続きます）。入口は何度乗っても割れません。',
+   map:['######','###11#','#111S#','#11G##','######'],stairs:[{x:3,y:3,region:'1'}]},
+  {id:'s2',name:'ステージ2',grade:3,gradeWhy:'氷を踏む1手ごとに点が付き、物差しでは5つとも段5になるので、本当の分かれ道の数で決めた（4か所）',hint:'まん中のふつうの床は、何度乗っても割れません。',harder:'ふつうの床を、まん中に1つだけ初めて置いた。床の左の氷は、入口からすぐ行けるが、そこから床へ入ると、下の氷が残るか、下で行き止まりになる。後回しにすると出口の前で1枚残る。床に着いた時に、左の氷を1枚だけ踏んで同じ床へもどり、それから上へ回る。本当の分かれ道は3→4か所、でたらめの成功率は1/8→1/48。最短 8→12手、床 9→12、複雑さ 11.7→14.8。',
+   map:['#######','###11##','##1.1##','#S111G#','##11###','#######'],stairs:[{x:5,y:3,region:'1'}]},
+  {id:'s3',name:'ステージ3',grade:4,gradeWhy:'氷を踏む1手ごとに点が付き、物差しでは5つとも段5になるので、本当の分かれ道の数で決めた（5か所で、まちがいに気づくまでが長い）',hint:'一度通った所へもどる道も、考えに入れよう。',harder:'今度はふつうの床を無くし、入口へ一度もどって、別の氷へ出直す。どの氷から出て、どの氷で帰るかで、角の氷が残るかどうかが変わる。本当の分かれ道は4→5か所。最短 12→17手、床 12→17、複雑さ 14.8→24.4。',
+   map:['#######','#####G#','####11#','##1111#','#11111#','#111S1#','#######'],stairs:[{x:5,y:1,region:'1'}]},
+  {id:'s4',name:'ステージ4',grade:5,gradeWhy:'氷を踏む1手ごとに点が付き、物差しでは5つとも段5になるので、本当の分かれ道の数で決めた（8か所）',hint:'出口へ向かう前に、先に片づけておく氷はどれかな。',harder:'入口のほかに、4つの氷にかこまれた足場を1つ置き、そこに2回入る。着いた後、右上の角を回って帰り、残った氷から出直して出口へ向かう。どの氷を帰り道に残すかを考える。入口でも、1枚だけ踏んで先にもどる所がある。本当の分かれ道は5→8か所。最短 17→21手、床 17→20、複雑さ 24.4→29.1。',
+   map:['########','####G###','##11111#','#1111.1#','#.1#11##','#S111###','########'],stairs:[{x:4,y:1,region:'1'}]},
+  {id:'s5',name:'ステージ5',grade:5,gradeWhy:'氷を踏む1手ごとに点が付き、物差しでは5つとも段5になるので、本当の分かれ道の数で決めた（9か所で、まちがいに気づくまでが5つの中でいちばん長い）',hint:'氷を全部踏んでも、出口へ行けないことがあります。その時は、氷をもう一度踏んで割れば、入口からやり直せます。',harder:'出口のすぐ近くまで来ても、そちらの端から上の列へ入ると、反対の端の氷が残るか、全部踏んでも出口へもどれない。まん中の足場を通りぬけて、反対の端へ回る。そのために、行きに横を通る氷2枚を残しておき、1枚は足場から踏んですぐもどり、もう1枚を渡る道に使う。1枚だけの往復は、左下の足場でも要る。行きに残す2枚の、どちらを往復に使い、どちらを渡るかは1通りだけ。本当の分かれ道は8→9か所、でたらめの成功率は1/518→1/1755。最短 21→24手、床 20→23、複雑さ 29.1→33.8。',
+   map:['#########','###1111G#','#111.11##','#S1#1#1##','##.1111##','##111####','#########'],stairs:[{x:7,y:1,region:'1'}]}],
  parse(d){const l=base(d);l.regions=[];l.iceAt=new Map();l.stairAt=new Map();for(const [id,ps] of Object.entries(l.marks)){if(!/^[1-9]$/.test(id))continue;if(ps.length>22)throw Error('氷が多すぎます');const i=l.regions.length,stair=d.stairs?.find(p=>p.region===id);if(!stair||!floor(l,stair.x,stair.y)||ps.some(p=>pos(p)===pos(stair))||l.iceAt.has(pos(stair)))throw Error('階段と氷が重なっています');l.regions.push({id,cells:ps,full:(1<<ps.length)-1,stair});ps.forEach((p,j)=>l.iceAt.set(pos(p),{i,bit:1<<j}));l.stairAt.set(pos(stair),i);}
  if(!l.regions.length||d.stairs.length!==l.regions.length)throw Error('区画ごとに階段が1つ必要です');
  const stairs=new Set();for(const r of l.regions){if(l.iceAt.has(pos(r.stair))||pos(r.stair)===pos(l.start)||stairs.has(pos(r.stair)))throw Error('階段が重なっています');stairs.add(pos(r.stair));
@@ -3736,7 +3554,9 @@ const mod={id:'w3-8',world:3,stage:8,input:{queue:'drop'},title:'一筆書きの
   for(let h=0;h<queue.length;h++)for(const [dx,dy] of Object.values(K.DIRS)){const p={x:queue[h].x+dx,y:queue[h].y+dy};if(floor(l,p.x,p.y)&&pos(p)!==gate&&!seen.has(pos(p))){seen.add(pos(p));queue.push(p);}}
   for(let j=i+1;j<l.regions.length;j++)T.assert(l.regions[j].cells.every(p=>!seen.has(pos(p))),'前の階段を通らず後の区画を踏めます');
   T.assert(!seen.has(pos(l.goal)),'階段を避けて出口へ行けます');
- }return [];}},tests,
+ }
+ for(const name of MUST[l.def?.id]||[]){const r=K.solve(without(l,name),l);T.assert(!r.limited,'確かめきれない: '+name);T.assert(!r.found,'「'+name+'」が無くても解けます');}
+ return [];}},tests,must:MUST,without,
  // 氷はうすい氷の床。踏んだ氷はひびが入る（暗い水がすけて、白いひびが広がる）。階段は上り段で、手前に扉。区画の氷を全部踏むと扉が開く。
  // もう一度ひびの氷に乗った手の間は、氷が割れて水に落ち、入口に戻る（全部の氷が元に戻る）
  draw(R,l,s,anim){const c=R.ctx,T=R.tile,brk=anim?.result.path?.length===2?anim.result.path[0]:null,t=anim?anim.t:1;
@@ -3748,7 +3568,7 @@ const mod={id:'w3-8',world:3,stage:8,input:{queue:'drop'},title:'一筆書きの
   l.regions.forEach((r,i)=>{const st=r.stair,now=open(l,view,i)?1:0,was=anim&&!brk&&!open(l,anim.from,i)?0:now,o=was+(now-was)*(anim?anim.e:1);
    const side=K.ORDER.filter(d=>{const ice=l.iceAt.get((st.x+K.DIRS[d][0])+','+(st.y+K.DIRS[d][1]));return ice&&ice.i===i;});
    if(pos(st)!==pos(l.goal))steps(R,st,side.length?K.ORDER[(K.ORDER.indexOf(side[0])+2)%4]:'N');
-   if(side.length)side.forEach(d=>R.door(st.x,st.y,d,o,0));else R.door(st.x,st.y-.5,'S',o,0);});
+   if(side.length)side.forEach(d=>R.door(st.x,st.y+(d==='N'?.5:0),d,o,0));else R.door(st.x,st.y-.5,'S',o,0);});
   if(!brk){player(R);return;}
   // 割れる手：ひびの氷まで歩き、小さくなって水に落ち、入口にうすく現れる
   const from=anim.from;let x=brk.x,y=brk.y,k=1,a=1;
@@ -9442,9 +9262,9 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
   };K.register(mod);
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
 </script>
-<script>window.KARAKURI_STAGES={"w1-2/s1":{"grade":2,"par":8},"w1-2/s2":{"grade":4,"par":12},"w1-2/s3":{"grade":4,"par":18},"w1-2/s4":{"grade":4,"par":21},"w1-2/s5":{"grade":5,"par":31},"w1-5/s1":{"grade":1,"par":10},"w1-5/s2":{"grade":2,"par":16},"w1-5/s3":{"grade":3,"par":20},"w1-5/s4":{"grade":4,"par":26},"w1-5/s5":{"grade":5,"par":36},"w1-6/s1":{"grade":2,"par":9},"w1-6/s2":{"grade":4,"par":16},"w1-6/s3":{"grade":4,"par":21},"w1-6/s4":{"grade":4,"par":29},"w1-6/s5":{"grade":5,"par":40},"w1-8/s1":{"grade":2,"par":9},"w1-8/s2":{"grade":3,"par":14},"w1-8/s3":{"grade":4,"par":20},"w1-8/s4":{"grade":5,"par":26},"w1-8/s5":{"grade":5,"par":30},"w1-9/s1":{"grade":3,"par":15},"w1-9/s2":{"grade":5,"par":16},"w1-9/s3":{"grade":5,"par":24},"w2-6/s1":{"grade":3,"par":11},"w2-6/s2":{"grade":4,"par":16},"w2-6/s3":{"grade":5,"par":24},"w2-6/s4":{"grade":5,"par":26},"w2-6/s5":{"grade":5,"par":36},"w2-7/s1":{"grade":3,"par":6},"w2-7/s2":{"grade":4,"par":10},"w2-7/s3":{"grade":4,"par":15},"w2-7/s4":{"grade":5,"par":20},"w2-7/s5":{"grade":5,"par":21},"w2-8/s1":{"grade":2,"par":12},"w2-8/s2":{"grade":3,"par":14},"w2-8/s3":{"grade":4,"par":18},"w2-8/s4":{"grade":4,"par":20},"w2-8/s5":{"grade":5,"par":24},"w3-1/basic":{"grade":1,"par":6},"w3-1/hard":{"grade":1,"par":10},"w3-2/basic":{"grade":1,"par":6},"w3-2/hard":{"grade":1,"par":10},"w3-3/basic":{"grade":1,"par":10},"w3-3/hard":{"grade":1,"par":12},"w3-4/basic":{"grade":1,"par":6},"w3-4/hard":{"grade":3,"par":14},"w3-5/basic":{"grade":2,"par":6},"w3-5/hard":{"grade":3,"par":14},"w3-6/basic":{"grade":4,"par":10},"w3-6/hard":{"grade":5,"par":24},"w3-7/basic":{"grade":1,"par":9},"w3-7/hard":{"grade":3,"par":15},"w3-8/basic":{"grade":5,"par":7},"w3-8/hard":{"grade":5,"par":19},"w4-1/basic":{"grade":2,"par":10},"w4-1/hard":{"grade":3,"par":19},"w4-2/basic":{"grade":2,"par":19},"w4-2/hard":{"grade":2,"par":25},"w4-3/basic":{"grade":1,"par":8},"w4-3/hard":{"grade":4,"par":15},"w4-4/basic":{"grade":2,"par":15},"w4-4/hard":{"grade":2,"par":20},"w4-5/basic":{"grade":1,"par":8},"w4-5/hard":{"grade":3,"par":15},"w4-6/basic":{"grade":1,"par":6},"w4-6/hard":{"grade":2,"par":10},"w4-7/basic":{"grade":2,"par":6},"w4-7/hard":{"grade":3,"par":10},"w4-8/basic":{"grade":2,"par":11},"w4-8/hard":{"grade":4,"par":16},"w5-1/basic":{"grade":1,"par":8},"w5-1/hard":{"grade":2,"par":21},"w5-2/basic":{"grade":1,"par":9},"w5-2/hard":{"grade":2,"par":17},"w5-3/basic":{"grade":2,"par":9},"w5-3/hard":{"grade":4,"par":15},"w5-4/basic":{"grade":4,"par":7},"w5-4/hard":{"grade":4,"par":16},"w5-5/basic":{"grade":2,"par":9},"w5-5/hard":{"grade":2,"par":13},"w5-6/basic":{"grade":2,"par":7},"w5-6/hard":{"grade":3,"par":13},"w5-7/basic":{"grade":4,"par":10},"w5-7/hard":{"grade":5,"par":23},"w5-8/basic":{"grade":2,"par":23},"w5-8/hard":{"grade":4,"par":41},"w6-1/basic":{"grade":1,"par":13},"w6-1/hard":{"grade":2,"par":19},"w6-2/basic":{"grade":3,"par":8},"w6-2/hard":{"grade":4,"par":12},"w6-3/basic":{"grade":2,"par":8},"w6-3/hard":{"grade":2,"par":11},"w6-4/basic":{"grade":3,"par":9},"w6-4/hard":{"grade":4,"par":12},"w6-5/basic":{"grade":2,"par":7},"w6-5/hard":{"grade":2,"par":10},"w6-6/basic":{"grade":1,"par":11},"w6-6/hard":{"grade":2,"par":15},"w6-7/basic":{"grade":1,"par":6},"w6-7/hard":{"grade":4,"par":18},"w6-8/basic":{"grade":1,"par":6},"w6-8/hard":{"grade":3,"par":16},"w7-1/basic":{"grade":1,"par":8},"w7-1/hard":{"grade":1,"par":14},"w7-2/basic":{"grade":3,"par":14},"w7-2/hard":{"grade":4,"par":16},"w7-3/basic":{"grade":4,"par":23},"w7-3/hard":{"grade":4,"par":24},"w7-4/basic":{"grade":2,"par":10},"w7-4/hard":{"grade":4,"par":13},"w7-5/basic":{"grade":3,"par":6},"w7-5/hard":{"grade":5,"par":12},"w7-6/basic":{"grade":2,"par":11},"w7-6/hard":{"grade":2,"par":13},"w7-7/basic":{"grade":2,"par":14},"w7-7/hard":{"grade":3,"par":15},"w7-8/basic":{"grade":2,"par":12},"w7-8/hard":{"grade":5,"par":31},"w8-1/basic":{"grade":5,"par":18},"w8-1/hard":{"grade":5,"par":21},"w8-2/basic":{"grade":2,"par":14},"w8-2/hard":{"grade":3,"par":20},"w8-3/basic":{"grade":4,"par":14},"w8-3/hard":{"grade":5,"par":23},"w8-4/basic":{"grade":2,"par":6},"w8-4/hard":{"grade":4,"par":11},"w8-5/basic":{"grade":1,"par":7},"w8-5/hard":{"grade":2,"par":11},"w8-6/basic":{"grade":2,"par":10},"w8-6/hard":{"grade":3,"par":15},"w8-7/basic":{"grade":4,"par":11},"w8-7/hard":{"grade":5,"par":13},"w8-8/basic":{"grade":2,"par":11},"w8-8/hard":{"grade":3,"par":22},"w9-1/basic":{"grade":2,"par":8},"w9-1/hard":{"grade":3,"par":11},"w9-2/basic":{"grade":1,"par":9},"w9-2/hard":{"grade":2,"par":15},"w9-3/basic":{"grade":1,"par":12},"w9-3/hard":{"grade":1,"par":13},"w9-4/basic":{"grade":5,"par":8},"w9-4/hard":{"grade":5,"par":13},"w9-5/basic":{"grade":3,"par":13},"w9-5/hard":{"grade":3,"par":15},"w9-6/basic":{"grade":4,"par":6},"w9-6/hard":{"grade":5,"par":12},"w9-7/basic":{"grade":3,"par":6},"w9-7/hard":{"grade":5,"par":13},"w9-8/basic":{"grade":3,"par":6},"w9-8/hard":{"grade":5,"par":13}};
+<script>window.KARAKURI_STAGES={"w1-2/s1":{"grade":2,"par":8},"w1-2/s2":{"grade":4,"par":12},"w1-2/s3":{"grade":4,"par":18},"w1-2/s4":{"grade":4,"par":21},"w1-2/s5":{"grade":5,"par":31},"w1-5/s1":{"grade":1,"par":10},"w1-5/s2":{"grade":2,"par":16},"w1-5/s3":{"grade":3,"par":20},"w1-5/s4":{"grade":4,"par":26},"w1-5/s5":{"grade":5,"par":36},"w1-6/s1":{"grade":2,"par":9},"w1-6/s2":{"grade":4,"par":16},"w1-6/s3":{"grade":4,"par":21},"w1-6/s4":{"grade":4,"par":29},"w1-6/s5":{"grade":5,"par":40},"w1-8/s1":{"grade":2,"par":9},"w1-8/s2":{"grade":3,"par":14},"w1-8/s3":{"grade":4,"par":20},"w1-8/s4":{"grade":5,"par":26},"w1-8/s5":{"grade":5,"par":30},"w1-9/s1":{"grade":3,"par":15},"w1-9/s2":{"grade":5,"par":16},"w1-9/s3":{"grade":5,"par":24},"w2-6/s1":{"grade":3,"par":11},"w2-6/s2":{"grade":4,"par":16},"w2-6/s3":{"grade":5,"par":24},"w2-6/s4":{"grade":5,"par":26},"w2-6/s5":{"grade":5,"par":36},"w2-7/s1":{"grade":3,"par":6},"w2-7/s2":{"grade":4,"par":10},"w2-7/s3":{"grade":4,"par":15},"w2-7/s4":{"grade":5,"par":20},"w2-7/s5":{"grade":5,"par":21},"w2-8/s1":{"grade":2,"par":12},"w2-8/s2":{"grade":3,"par":14},"w2-8/s3":{"grade":4,"par":18},"w2-8/s4":{"grade":4,"par":20},"w2-8/s5":{"grade":5,"par":24},"w3-4/s1":{"grade":3,"par":14},"w3-4/s2":{"grade":4,"par":15},"w3-4/s3":{"grade":4,"par":19},"w3-4/s4":{"grade":4,"par":20},"w3-4/s5":{"grade":5,"par":22},"w3-6/s1":{"grade":2,"par":6},"w3-6/s2":{"grade":3,"par":17},"w3-6/s3":{"grade":4,"par":22},"w3-6/s4":{"grade":4,"par":28},"w3-6/s5":{"grade":5,"par":41},"w3-8/s1":{"grade":2,"par":8},"w3-8/s2":{"grade":3,"par":12},"w3-8/s3":{"grade":4,"par":17},"w3-8/s4":{"grade":5,"par":21},"w3-8/s5":{"grade":5,"par":24},"w4-1/basic":{"grade":2,"par":10},"w4-1/hard":{"grade":3,"par":19},"w4-2/basic":{"grade":2,"par":19},"w4-2/hard":{"grade":2,"par":25},"w4-3/basic":{"grade":1,"par":8},"w4-3/hard":{"grade":4,"par":15},"w4-4/basic":{"grade":2,"par":15},"w4-4/hard":{"grade":2,"par":20},"w4-5/basic":{"grade":1,"par":8},"w4-5/hard":{"grade":3,"par":15},"w4-6/basic":{"grade":1,"par":6},"w4-6/hard":{"grade":2,"par":10},"w4-7/basic":{"grade":2,"par":6},"w4-7/hard":{"grade":3,"par":10},"w4-8/basic":{"grade":2,"par":11},"w4-8/hard":{"grade":4,"par":16},"w5-1/basic":{"grade":1,"par":8},"w5-1/hard":{"grade":2,"par":21},"w5-2/basic":{"grade":1,"par":9},"w5-2/hard":{"grade":2,"par":17},"w5-3/basic":{"grade":2,"par":9},"w5-3/hard":{"grade":4,"par":15},"w5-4/basic":{"grade":4,"par":7},"w5-4/hard":{"grade":4,"par":16},"w5-5/basic":{"grade":2,"par":9},"w5-5/hard":{"grade":2,"par":13},"w5-6/basic":{"grade":2,"par":7},"w5-6/hard":{"grade":3,"par":13},"w5-7/basic":{"grade":4,"par":10},"w5-7/hard":{"grade":5,"par":23},"w5-8/basic":{"grade":2,"par":23},"w5-8/hard":{"grade":4,"par":41},"w6-1/basic":{"grade":1,"par":13},"w6-1/hard":{"grade":2,"par":19},"w6-2/basic":{"grade":3,"par":8},"w6-2/hard":{"grade":4,"par":12},"w6-3/basic":{"grade":2,"par":8},"w6-3/hard":{"grade":2,"par":11},"w6-4/basic":{"grade":3,"par":9},"w6-4/hard":{"grade":4,"par":12},"w6-5/basic":{"grade":2,"par":7},"w6-5/hard":{"grade":2,"par":10},"w6-6/basic":{"grade":1,"par":11},"w6-6/hard":{"grade":2,"par":15},"w6-7/basic":{"grade":1,"par":6},"w6-7/hard":{"grade":4,"par":18},"w6-8/basic":{"grade":1,"par":6},"w6-8/hard":{"grade":3,"par":16},"w7-1/basic":{"grade":1,"par":8},"w7-1/hard":{"grade":1,"par":14},"w7-2/basic":{"grade":3,"par":14},"w7-2/hard":{"grade":4,"par":16},"w7-3/basic":{"grade":4,"par":23},"w7-3/hard":{"grade":4,"par":24},"w7-4/basic":{"grade":2,"par":10},"w7-4/hard":{"grade":4,"par":13},"w7-5/basic":{"grade":3,"par":6},"w7-5/hard":{"grade":5,"par":12},"w7-6/basic":{"grade":2,"par":11},"w7-6/hard":{"grade":2,"par":13},"w7-7/basic":{"grade":2,"par":14},"w7-7/hard":{"grade":3,"par":15},"w7-8/basic":{"grade":2,"par":12},"w7-8/hard":{"grade":5,"par":31},"w8-1/basic":{"grade":5,"par":18},"w8-1/hard":{"grade":5,"par":21},"w8-2/basic":{"grade":2,"par":14},"w8-2/hard":{"grade":3,"par":20},"w8-3/basic":{"grade":4,"par":14},"w8-3/hard":{"grade":5,"par":23},"w8-4/basic":{"grade":2,"par":6},"w8-4/hard":{"grade":4,"par":11},"w8-5/basic":{"grade":1,"par":7},"w8-5/hard":{"grade":2,"par":11},"w8-6/basic":{"grade":2,"par":10},"w8-6/hard":{"grade":3,"par":15},"w8-7/basic":{"grade":4,"par":11},"w8-7/hard":{"grade":5,"par":13},"w8-8/basic":{"grade":2,"par":11},"w8-8/hard":{"grade":3,"par":22},"w9-1/basic":{"grade":2,"par":8},"w9-1/hard":{"grade":3,"par":11},"w9-2/basic":{"grade":1,"par":9},"w9-2/hard":{"grade":2,"par":15},"w9-3/basic":{"grade":1,"par":12},"w9-3/hard":{"grade":1,"par":13},"w9-4/basic":{"grade":5,"par":8},"w9-4/hard":{"grade":5,"par":13},"w9-5/basic":{"grade":3,"par":13},"w9-5/hard":{"grade":3,"par":15},"w9-6/basic":{"grade":4,"par":6},"w9-6/hard":{"grade":5,"par":12},"w9-7/basic":{"grade":3,"par":6},"w9-7/hard":{"grade":5,"par":13},"w9-8/basic":{"grade":3,"par":6},"w9-8/hard":{"grade":5,"par":13}};
 window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/basic":"136o95a","w1-2/hard":"gh38e4","w1-3/basic":"1bf4bk5","w1-3/hard":"1t0eict","w1-4/basic":"th2l6j","w1-4/hard":"8jxr9i","w1-5/basic":"127n5o9","w1-5/hard":"55l3ri","w1-6/basic":"13uyn2w","w1-6/hard":"k9ebo6","w1-7/basic":"1kg7zm4","w1-7/hard":"1w7ixbp","w1-8/basic":"1yek69c","w1-8/hard":"14ycm0r","w2-1/basic":"cpmkjq","w2-1/hard":"1nzagyz","w2-2/basic":"15sydiq","w2-2/hard":"1nnuqra","w2-3/basic":"5tza2k","w2-3/hard":"nd8i07","w2-4/basic":"ma69cb","w2-4/hard":"1y8hfta","w2-5/basic":"7nepa3","w2-5/hard":"ri4j2n","w2-6/basic":"132ngjz","w2-6/hard":"attvju","w2-7/basic":"164bjbk","w2-7/hard":"15wy584","w2-8/basic":"nf221s","w2-8/hard":"8fkfz8","w3-1/basic":"1ynqnkc","w3-1/hard":"1wzj262","w3-2/basic":"pf9adb","w3-2/hard":"1lunxtc","w3-3/basic":"rpg65b","w3-3/hard":"looxhy","w3-4/basic":"1nx9cex","w3-4/hard":"19hctui","w3-5/basic":"1njinki","w3-5/hard":"1jktm13","w3-6/basic":"1f7ywqe","w3-6/hard":"2kee03","w3-7/basic":"112zb0o","w3-7/hard":"1deqlr8","w3-8/basic":"1q5p7va","w3-8/hard":"1l7jrsy","w4-1/basic":"13v3kma","w4-1/hard":"1wkx9y9","w4-2/basic":"1lq3f1m","w4-2/hard":"1msg7p2","w4-3/basic":"1gk33ba","w4-3/hard":"4939gv","w4-4/basic":"1dd2ih0","w4-4/hard":"13vo047","w4-5/basic":"1lywixh","w4-5/hard":"1lr5w4w","w4-6/basic":"1ttg4sv","w4-6/hard":"431mqn","w4-7/basic":"mxekk3","w4-7/hard":"nhqln7","w4-8/basic":"f46zyb","w4-8/hard":"j7i1h","w5-1/basic":"692tbx","w5-1/hard":"1u3xnzd","w5-2/basic":"17xpjr7","w5-2/hard":"zlqjjh","w5-3/basic":"xmxvt","w5-3/hard":"1j3n5d9","w5-4/basic":"5ralt7","w5-4/hard":"xkbww9","w5-5/basic":"1txprby","w5-5/hard":"1573erq","w5-6/basic":"54miaz","w5-6/hard":"ma3t6e","w5-7/basic":"6j8f7u","w5-7/hard":"o10tjb","w5-8/basic":"ihxt80","w5-8/hard":"bw2kmd","w6-1/basic":"1p89n3n","w6-1/hard":"443nyo","w6-2/basic":"ggszf2","w6-2/hard":"4z3myp","w6-3/basic":"siopj6","w6-3/hard":"n0irgp","w6-4/basic":"piwn04","w6-4/hard":"eq7v13","w6-5/basic":"19sxxhu","w6-5/hard":"1ezqb2h","w6-6/basic":"92qbu4","w6-6/hard":"18v8xau","w6-7/basic":"1bwrf7m","w6-7/hard":"gp37t3","w6-8/basic":"1o5clv5","w6-8/hard":"1wuqe8s","w7-1/basic":"160fcm6","w7-1/hard":"2vtfyr","w7-2/basic":"7vt1w3","w7-2/hard":"bywcy4","w7-3/basic":"gip5c1","w7-3/hard":"18aj7h","w7-4/basic":"aff64k","w7-4/hard":"j80pih","w7-5/basic":"1arxe5y","w7-5/hard":"eggd5l","w7-6/basic":"tzy57s","w7-6/hard":"dt8voa","w7-7/basic":"1w1qc0e","w7-7/hard":"1go41mj","w7-8/basic":"1fkfi","w7-8/hard":"170105q","w8-1/basic":"5gh8i5","w8-1/hard":"1cx5xp2","w8-2/basic":"q25g4w","w8-2/hard":"p841cm","w8-3/basic":"bpu5ky","w8-3/hard":"a0pgp7","w8-4/basic":"6vjc46","w8-4/hard":"1b9i51v","w8-5/basic":"1w9dh2o","w8-5/hard":"foxyb1","w8-6/basic":"1wpgitl","w8-6/hard":"1i2vd9b","w8-7/basic":"1pi2aod","w8-7/hard":"1hf9bxf","w8-8/basic":"175dxpw","w8-8/hard":"75glbm","w9-1/basic":"77x5ji","w9-1/hard":"1wryo77","w9-2/basic":"15v02mp","w9-2/hard":"1l2rrnn","w9-3/basic":"ushb1i","w9-3/hard":"1opu0en","w9-4/basic":"fysib3","w9-4/hard":"1prtyr0","w9-5/basic":"1q1fp9r","w9-5/hard":"1eoxvmx","w9-6/basic":"1ltqbe8","w9-6/hard":"vb0pgq","w9-7/basic":"18domem","w9-7/hard":"7veaai","w9-8/basic":"1qm1drz","w9-8/hard":"1t98zo6"};</script>
-<script>window.KARAKURI_WORLD_NOTES={"1":"赤・緑／ファイアレッド","2":"金・銀","3":"ルビー・サファイア","4":"ダイヤモンド・パール","5":"ブラック・ホワイト","6":"ブラック2・ホワイト2","7":"X・Y","8":"ソード・シールド","9":"スカーレット・バイオレット"};</script>
+<script></script>
 <script>
 (function () {
   const K = window.Karakuri;
@@ -9511,6 +9331,7 @@ window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/bas
   if(li<0 || !isOpen(li)) li=0;
   let mod, def, clearTimer, messageUntil=0;
   let level, state, history, moves, facing, anim, pending, bump, cleared;
+  let stuck = null; // 動けなかった手で、じゃまをしているマス（仕掛けが stuck(level, state, dir) を持つ時だけ。次に動くか、もどすまで出す）
   let sw = null;            // なぞり始めた所
   const holds = new Set();  // 押し続けている十字ボタン（止める関数）
   let tile = 40, dpr = 1;
@@ -9549,7 +9370,7 @@ window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/bas
     history = [];
     moves = 0;
     facing = 'N';
-    anim = null; pending = null; bump = null; cleared = false; sw = null;
+    anim = null; pending = null; bump = null; stuck = null; cleared = false; sw = null;
     for (const stop of [...holds]) stop();
     save.last = {id:mod.id,levelId:def.id}; persist();
     $('worldName').replaceChildren('ワールド'+mod.world, span('nowrap',note(mod.world)+'・'+gymTitle(mod))); // 折り返すのは書き添えの前だけ
@@ -9624,6 +9445,7 @@ window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/bas
     facing = dir;
     const result = mod.step(level, state, dir, {blocked:new Set()});
     const next = result?.state;
+    stuck = next ? null : mod.stuck?.(level, state, dir) || null;
     if (!next) { bump = { dir, t0: performance.now() }; return; }
     if(result.msg) { $('message').textContent=result.msg; messageUntil=performance.now()+1800; }
     // 失敗（reset:true）：入口・盤面・手数・もどす履歴をまとめて最初に戻す。案内（msg）は残す
@@ -9649,14 +9471,14 @@ window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/bas
   }
   function undo() {
     if (cleared || !history.length) return;
-    anim = null; pending = null; sw = null;
+    anim = null; pending = null; sw = null; stuck = null;
     state = history.pop();
     moves = Math.max(0, moves - 1);
     updateInfo();
   }
   // 最初の形に戻す（取っておいた入力・なぞり始めも消す）
   function restart() {
-    anim = null; pending = null; sw = null; bump = null;
+    anim = null; pending = null; sw = null; bump = null; stuck = null;
     state = mod.initial(level); history = []; moves = 0; facing = 'N';
   }
   function reset() {
@@ -10874,7 +10696,7 @@ window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/bas
     ctx.restore();
   }
   // 割れる氷：うすい氷の床（ひびの無い、なめらかな氷）。R.floor の代わりに使う。
-  // crack:1 は一度踏んでひびが入った氷（暗い水がすけて見え、白いひびがくもの巣のように広がる。もう一度乗ると割れる）
+  // crack:1 は一度踏んでひびが入った氷（青くなり、白いひびが広がる。もう一度乗ると割れる）
   function paintThinIce(g, t, v, crack) {
     g.fillStyle = crack ? '#4f8fae' : '#a2d6e8'; g.fillRect(0, 0, t, t);
     g.fillStyle = crack ? '#6aa8c4' : '#d2eff7'; g.fillRect(t * .05, t * .05, t * .9, t * .9);
@@ -10889,11 +10711,8 @@ window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/bas
       g.lineWidth = Math.max(1, t * .03); g.beginPath(); g.moveTo(t * (.4 + ox), t * .7); g.lineTo(t * (.52 + ox), t * .58); g.stroke();
       return;
     }
-    // 真ん中の、水がすけて見える暗い所
+    // まん中を暗くすると、もう穴が開いたように見えるので、ひびだけにする
     const cx = t * (.48 + .04 * v), cy = t * .5;
-    g.fillStyle = '#2b6488'; g.beginPath();
-    for (let i = 0; i < 9; i++) { const a = i / 9 * Math.PI * 2, r = t * (.13 + .06 * hash(v, i, 71)); i ? g.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r) : g.moveTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r); }
-    g.closePath(); g.fill();
     // くもの巣のようなひび（真ん中から外へ7本と、それをつなぐ輪）
     const ends = [], mid = [];
     for (let i = 0; i < 7; i++) {
@@ -10904,7 +10723,7 @@ window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/bas
     g.beginPath(); for (const [X, Y] of ends) { g.moveTo(cx, cy); g.lineTo(X, Y); } g.stroke();
     g.strokeStyle = 'rgba(244,252,255,.95)'; g.lineWidth = Math.max(1, t * .03);
     g.beginPath(); for (const [X, Y] of ends) { g.moveTo(cx, cy); g.lineTo(X, Y); }
-    mid.forEach(([X, Y], i) => { const [A, B] = mid[(i + 1) % mid.length]; g.moveTo(X, Y); g.lineTo(A, B); });
+    mid.forEach(([X, Y], i) => { if (i % 3 === 2) return; const [A, B] = mid[(i + 1) % mid.length]; g.moveTo(X, Y); g.lineTo(A, B); });
     g.stroke();
   }
   function drawThinIce(x, y, now, crack) {
@@ -11448,7 +11267,7 @@ window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/bas
       ctx.fillStyle = '#0c0f17';
       ctx.fillRect(0, 0, tile * VW, tile * VH);
       ctx.setTransform(dpr, 0, 0, dpr, Math.round(-camX * tile * dpr), Math.round(-camY * tile * dpr));
-      const R={ctx,tile,px,py,facing,now,floor:drawFloor,wall:drawWall,goal:drawGoal,entrance:drawEntrance,player:drawPlayer,roundRect,
+      const R={ctx,tile,px,py,facing,now,stuck,floor:drawFloor,wall:drawWall,goal:drawGoal,entrance:drawEntrance,player:drawPlayer,roundRect,
         text(x,y,text) { ctx.fillStyle='#f3ead7';ctx.font=(tile*.32)+'px sans-serif';ctx.textAlign='center';ctx.fillText(text,(x+.5)*tile,(y+.6)*tile); },
         // 仕掛けが使う部品（引数は 仕掛けの足し方.md の「描く道具R」）
         ball:drawBall,socket:drawSocket,bush:drawBush,numberWindow:drawNumberWindow,snow:drawSnow,flagGate:drawFlagGate,shadow:drawShadow,
