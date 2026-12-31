@@ -81,8 +81,6 @@
   .list button { display: flex; justify-content: space-between; align-items: center; text-align: left; padding: 12px 14px; }
   .list .st { color: var(--accent); letter-spacing: 2px; }
   .badge { font-size: 11px; color: var(--sub); margin-top: 10px; }
-  /* ワールドの一覧の上：後から、レベル・あいぼう（選んだモンスター）・ジムリーダー役とのバトルを置く場所（子ゴール4-2・7-3） */
-  #topSlot { border: 1px dashed #4a5068; border-radius: 12px; padding: 12px; margin-top: 12px; font-size: 12px; line-height: 1.6; color: var(--sub); }
   #selectNote { margin: 8px 0 0; font-size: 12px; line-height: 1.6; }
   #selectNote:empty { display: none; }
   /* ステージの一覧：ジムの見出しの下に「基本」「難しく」 */
@@ -161,7 +159,6 @@
 <div class="overlay" id="stageOverlay">
   <div class="card">
     <h2 id="selectTitle">えらぶ</h2><button id="btnBack">もどる</button>
-    <div id="topSlot" hidden><span class="nowrap">レベル・あいぼう・バトル</span><br><span class="nowrap">（あとで、ここに入ります）</span></div>
     <p id="selectNote"></p>
     <div class="list" id="stageList"></div>
     <p style="margin:0">画面を上下左右になぞっても動けます（PCは矢印キー、Zで1手もどす、Rでやり直す）。</p>
@@ -217,8 +214,10 @@
     const methods = ['parse','initial','step','key','isGoal','instances','draw'];
     // 同じジムに別の版を並べる時は、IDの後ろに「-b」のような1文字と、画面に出す版の名前 variant を付ける
     //   （2026-12-15 ジム6の寄り道あり版。本人が遊び比べて決める）
-    if (!mod || !/^w[1-9]-[1-8](-[a-z])?$/.test(mod.id) || mod.id.replace(/-[a-z]$/,'') !== `w${mod.world}-${mod.stage}` ||
+    // ジムは1〜8。9は、いくつかの仕掛けを混ぜたステージ（ジムではないので、画面に出す名前 label が要る。2026-12-31）
+    if (!mod || !/^w[1-9]-[1-9](-[a-z])?$/.test(mod.id) || mod.id.replace(/-[a-z]$/,'') !== `w${mod.world}-${mod.stage}` ||
         (/-[a-z]$/.test(mod.id) !== (typeof mod.variant==='string' && mod.variant!=='')) ||
+        (mod.stage===9 || mod.label!==undefined) && !(typeof mod.label==='string' && mod.label.trim()) ||
         !mod.title || !Array.isArray(mod.levels) || !mod.levels.length ||
         methods.some(k=>typeof mod[k] !== 'function')) throw Error('登録する仕掛けの形が違います');
     if (mods.some(m=>m.id===mod.id)) throw Error('登録済み: '+mod.id);
@@ -423,341 +422,392 @@
   if(typeof module!=='undefined' && module.exports) module.exports=api;
   else root.Karakuri=api;
 })(typeof window!=='undefined'?window:globalThis);
-</script>
-<script>(function(K) {
+
+// 1つのステージに混ぜて置ける仕掛け（部品）の、動きの決まりと描き方（2026-12-31）。
+//   鏡写しに動く相棒・見えない壁・ワープの床（入口へ戻す床も）・矢印の床（止まる床も）を、全部ここの step 1つで動かす。
+//   ジム2・5・6・8（mech/w1-2・w1-5・w1-6・w1-8）も、まぜたステージ（mech/w1-9）も、同じ step を使う。
+//   1つずつの動きは、分かれていた時と同じ（tools/parts-same-check.cjs が、前の4つのファイルと全部の形でくらべる）。
+//
+// 地図の文字（1マスに1つ。重ねて置けない）
+//   # 壁　. 床　空白 地図の外　S 入口　G 出口
+//   A 相棒の始めの場所　H 相棒の出口　X 見えない壁　a〜i ワープの床（同じ字が2枚で1組）　1〜9 入口へ戻す床（1つの数字に1枚）
+//   > < ^ v 矢印の床　o 止まる床
+//
+// 1手の順番と、混ぜた時の決まり（試験は mech/w1-9.js の tests）
+//   1 光っている見えない壁の残り回数が1減る
+//   2 自分が、押した向きへ1歩動く。前が壁か見えない壁なら、自分も相棒も動かない（見えない壁なら光る）
+//   3 自分が動けた時だけ、相棒が左右だけ反対の向きへ1歩動く。前が壁か見えない壁なら、相棒だけ動かない（見えない壁なら光る）
+//      相棒がまねするのは、押した1歩だけ。自分が運ばれた分・ワープした分はまねしない
+//   4 床は、乗った人に働く（自分にも相棒にも、別々に、同じ決まりで）
+//      矢印の床：床に描いてある向きへ、止まる床か壁の手前まで運ぶ（相棒も描いてある向きのまま。鏡写しにしない）
+//      運ばれた先がワープの床：そこでワープする。ワープしたら、着いた床で止まる（運ばれる勢いは消える）
+//      運ばれた先が入口へ戻す床：乗った人が、その人の始めの場所へ戻って止まる（自分は S、相棒は A）
+//      運ばれた先が見えない壁：その手前で止まり、見えない壁が光る
+//   5 2人とも止まってから、出口を調べる。運ばれて通り過ぎただけでは、出口に着いたことにならない
+//   ・見えない壁があるステージは、壁にぶつかった手も1手と数える（光の残り回数が減るため）。無いステージでは数えない
+// 決まりが割れるので置けない形は problems(level) が理由を返す（2人がぶつかる・止まらない・ワープの床の間から出られない・画面に入らない）。
+//   出口に着けるか・出口へ行けなくなる形が残るかは、problems ではなく K.solve(…,{full:true}) の found と deadEnds で見る
+(function (root) {
   'use strict';
-  function tests(T) {
-    const make=(map,guards)=>mod.parse({map,guards});
-    const L=make(['#########','#......G#','#.......#','#.......#','#.......#','#S......#','#########'],[{x:4,y:1,dir:'S'}]);
-    const at=(x,y)=>({...mod.initial(L),px:x,py:y});
-    T.deepEqual(step(L,at(3,4),'E').state,mod.initial(L),'正面3マスは発見');
-    T.strictEqual(step(L,at(3,5),'E').state.py,5,'4マス目は安全');
-    T.strictEqual(step(L,at(2,3),'E').state.px,3,'斜めは安全');
-    const W=make(['#########','#......G#','#...#...#','#.......#','#.......#','#S......#','#########'],[{x:4,y:1,dir:'S'}]);
-    T.strictEqual(step(W,{...mod.initial(W),px:3,py:3},'E').state.px,4,'壁の先は見ない');
-    T.strictEqual(step(L,at(3,1),'E'),null,'体を押せない');
-    const B=make(L.map,[{x:4,y:1,dir:'S'},{x:1,y:3,dir:'E'}]);
-    const r=step(B,{...mod.initial(B),px:4,py:4},'N');
-    T.deepEqual(r.state,mod.initial(B),'二重の発見でも初期化は1回');
-    T.assert(r.reset,'失敗は画面の手数も初期化する');
-    const dangerous={...L,goal:{x:4,y:3}};
-    T.assert(!mod.isGoal(dangerous,step(dangerous,at(3,3),'E').state),'発見を成功より優先');
-    const before=JSON.stringify(at(1,5));
-    T.strictEqual(step(L,at(1,5),'W'),null,'壁では何も変わらない');
-    T.strictEqual(JSON.stringify(at(1,5)),before);
-    T.throws(()=>make(L.map,[{x:1,y:2,dir:'S'}]),/入口/,'危険な入口を拒否');
-    T.assert(!K.solve(mod,make(['#########','#G......#','####.####','#S......#','#########'],[{x:4,y:1,dir:'S'}])).found,'全経路が見られる配置は解けない');
-    const blocked=new Set(['g0']);
-    T.strictEqual(step(L,at(3,3),'E',{blocked}).state.px,4,'無効時も床は残る');
-    T.strictEqual(step(L,at(3,1),'E',{blocked}),null,'無効時も体は残る');
-    const C=make(L.map,[{x:4,y:1,dir:'S'},{x:4,y:3,dir:'E'}]);
-    T.assert(!sight(C).some(a=>a.has('4,4')),'別の体で視線が止まる');
-    // 使った（g0）は見つかった手だけ。目の届くマスのとなりを歩くだけの手は数えない
-    T.deepEqual(step(L,at(3,4),'E').used,['g0'],'見つかった手は使った');
-    T.deepEqual(step(L,at(3,3),'N').used,[],'目のとなりを歩くだけでは使わない');
-    T.deepEqual(step(L,at(5,4),'S').used,[],'目のマスから離れるだけでは使わない');
-    purity(T,L,at(3,3),'E');
-  }
-const point=(x,y)=>x+','+y;
-  const equal=(a,b)=>a.x===b.x&&a.y===b.y;
-  const floor=(l,x,y)=>!!l.floors[y]?.[x];
-  const neighbors=(x,y)=>K.ORDER.map(d=>({x:x+K.DIRS[d][0],y:y+K.DIRS[d][1]}));
-  function base(def) {
-    const l={...K.parseMap(def.map),map:def.map,def};
-    if(l.marks.S?.length!==1||l.marks.G?.length!==1) throw Error('入口と出口は1つずつ必要です');
-    return l;
-  }
-  function distances(l,blocked=new Set(),target=l.goal) {
-    const out=new Map(),q=[target];out.set(point(target.x,target.y),0);
-    for(let i=0;i<q.length;i++) for(const p of neighbors(q[i].x,q[i].y)) {
-      const k=point(p.x,p.y);
-      if(floor(l,p.x,p.y)&&!blocked.has(k)&&!out.has(k)) {out.set(k,out.get(point(q[i].x,q[i].y))+1);q.push(p);}
+  const K = typeof window !== 'undefined' ? window.Karakuri : require('./core.js');
+  const point = (x, y) => x + ',' + y;
+  const equal = (a, b) => a.x === b.x && a.y === b.y;
+  const floor = (l, x, y) => !!l.floors[y]?.[x];
+  const neighbors = (x, y) => K.ORDER.map(d => ({ x: x + K.DIRS[d][0], y: y + K.DIRS[d][1] }));
+  const MIRROR = { N: 'N', S: 'S', E: 'W', W: 'E' };
+  const ARROWS = { '>': 'E', '<': 'W', '^': 'N', v: 'S' };
+  const NONE = new Set();
+  // 相棒のいるステージの広さの上限（地図の全部を画面に映すため）。横13×縦11で、1マスは 393×852 の画面で28、375×667 で22ピクセル
+  const PAL_MAX = { w: 13, h: 11 };
+
+  // target まで歩く手数の表（床のつながりだけを見る。仕掛けの働きは入れない）
+  function distances(l, blocked = NONE, target = l.goal) {
+    const out = new Map([[point(target.x, target.y), 0]]), q = [target];
+    for (let i = 0; i < q.length; i++) for (const p of neighbors(q[i].x, q[i].y)) {
+      const k = point(p.x, p.y);
+      if (floor(l, p.x, p.y) && !blocked.has(k) && !out.has(k)) { out.set(k, out.get(point(q[i].x, q[i].y)) + 1); q.push(p); }
     }
     return out;
   }
-  function purity(T,l,s,d) {
-    const old=JSON.stringify(s),level=JSON.stringify(l);
-    step(l,s,d);T.strictEqual(JSON.stringify(s),old,'元の状態を変えない');
-    T.strictEqual(JSON.stringify(l),level,'地図を変えない');
-    T.strictEqual(step(l,s,'?'),null,'未知の入力を受け付けない');
-  }
-  function ground(R,l) {
-    for(let y=0;y<l.h;y++) for(let x=0;x<l.w;x++)
-      if(l.walls[y][x]) R.wall(x,y);else if(l.floors[y][x]) R.floor(x,y);
-    R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);
-  }
-  function player(R) {R.player(R.px,R.py,R.facing,R.now);}
 
   function parse(def) {
-    const l=base(def);
-    l.guards=(def.guards||[]).map(g=>({...g}));
-    const occupied=new Set();
-    for(const g of l.guards) {
-      const k=point(g.x,g.y);
-      if(!floor(l,g.x,g.y)||occupied.has(k)||!K.DIRS[g.dir]||equal(g,l.start)||equal(g,l.goal)) throw Error('見張りの置き方が違います');
-      occupied.add(k);
+    const l = { ...K.parseMap(def.map), map: def.map, def };
+    if (l.marks.S?.length !== 1 || l.marks.G?.length !== 1) throw Error('入口と出口は1つずつ必要です');
+    const unknown = Object.keys(l.marks).filter(c => !/^[SGAHXo1-9a-iv<>^]$/.test(c));
+    if (unknown.length) throw Error('使えない床があります: ' + unknown.join(' '));
+    // 相棒
+    if (l.marks.A || l.marks.H) {
+      if (l.marks.A?.length !== 1 || l.marks.H?.length !== 1) throw Error('相棒と相棒の出口が必要です');
+      l.pal = l.marks.A[0]; l.palGoal = l.marks.H[0];
     }
-    l.bodies=[...occupied];
-    const rays=sight(l);
-    if(rays.some(a=>a.has(point(l.start.x,l.start.y)))) throw Error('入口が見られています');
-    if(rays.some(a=>a.has(point(l.goal.x,l.goal.y)))) throw Error('出口が見られています');
+    // 見えない壁
+    l.hidden = l.marks.X || [];
+    l.solid = new Set(l.hidden.map(p => point(p.x, p.y)));
+    // ワープの床
+    const letters = Object.keys(l.marks).filter(c => /^[a-i]$/.test(c)).sort();
+    l.pairs = letters.map(c => {
+      if (l.marks[c].length !== 2) throw Error('ワープ床は1組2枚にしてください');
+      return l.marks[c].map(p => ({ ...p }));
+    });
+    const digits = Object.keys(l.marks).filter(c => /^[1-9]$/.test(c)).sort();
+    l.resets = digits.map(c => {
+      if (l.marks[c].length !== 1) throw Error('入口へ戻す床は、1つの数字に1枚にしてください');
+      return { ...l.marks[c][0] };
+    });
+    // 色（core/ui.html の HUES の番号。9色）：数字の床は、その数字の番目の色（1＝青…9＝もも）。組は、数字の床が使わない色を a から順に。
+    //   どの色が入口へ戻す床かは、ステージごとに数字で変える（乗る前に色で見分けられないように）
+    const free = [0, 1, 2, 3, 4, 5, 6, 7, 8].filter(i => !digits.includes(String(i + 1)));
+    if (l.pairs.length > free.length) throw Error('ワープの色は9つまでです（組と入口へ戻す床を合わせて）');
+    l.hues = { pairs: l.pairs.map((_, i) => free[i]), resets: digits.map(c => +c - 1) };
+    // 矢印の床と止まる床
+    l.arrows = []; l.stops = l.marks.o || [];
+    for (let y = 0; y < l.h; y++) for (let x = 0; x < l.w; x++) if (ARROWS[def.map[y][x]]) l.arrows.push({ x, y, dir: ARROWS[def.map[y][x]] });
+    // 歩いても行ける所どうしを結ぶワープの床（「別の部屋に着いた」と言わないため）
+    l.near = new Set(l.pairs.filter(([a, b]) => distances(l, NONE, a).has(point(b.x, b.y))).flat().map(p => point(p.x, p.y)));
+    // マスごとの部品の番号（step が毎回さがさないで済むように）
+    l.at = l.floors.map(row => row.map(() => null));
+    const put = (p, part) => { l.at[p.y][p.x] = part; };
+    l.hidden.forEach((p, i) => put(p, { kind: 'hidden', i, id: 'h' + i }));
+    l.pairs.forEach((pair, i) => pair.forEach((p, j) => put(p, { kind: 'pair', i, id: 'p' + i, to: pair[1 - j] })));
+    l.resets.forEach((p, i) => put(p, { kind: 'reset', i, id: 'r' + i }));
+    l.arrows.forEach((p, i) => put(p, { kind: 'arrow', i, id: 'a' + i, dir: p.dir }));
+    l.stops.forEach((p, i) => put(p, { kind: 'stop', i, id: 's' + i }));
     return l;
   }
-  function sight(l,blocked=new Set()) {
-    return l.guards.map((g,i)=>{
-      const seen=new Set();if(blocked.has('g'+i)) return seen;
-      const [dx,dy]=K.DIRS[g.dir];
-      for(let n=1;n<=3;n++) {
-        const x=g.x+dx*n,y=g.y+dy*n;
-        if(!floor(l,x,y)||l.bodies.includes(point(x,y))) break;
-        seen.add(point(x,y));
-      }
-      return seen;
-    });
-  }
-  function step(l,s,d,ctx={blocked:new Set()}) {
-    if(!K.DIRS[d]||mod.isGoal(l,s)) return null;
-    const [dx,dy]=K.DIRS[d],x=s.px+dx,y=s.py+dy,k=point(x,y);
-    if(!floor(l,x,y)||l.bodies.includes(k)) return null;
-    const rays=sight(l,ctx.blocked),caught=rays.some(a=>a.has(k));
-    // 使った＝見つかった手だけ（見張りが働くのは、目の届くマスに入った時）。よけて歩く手は数えない（決めたこと7）
-    if(caught) return {state:mod.initial(l),used:rays.flatMap((a,i)=>a.has(k)?['g'+i]:[]),reset:true,msg:'見つかった！ 入口へ'};
-    return {state:{px:x,py:y},used:[]};
-  }
-  // 障害（見張りの目）が道を変えていない所を、続けて歩く手数（最短の道の上で最長）。
-  // その場所で「目がある時に最短になる向き」と「目が無い時に最短になる向き」が同じなら、目に関係しない歩きと数える
-  function freeRun(l,clear) {
-    const s0=mod.initial(l),index=new Map([[mod.key(s0),0]]),states=[s0],back=[[]],goals=[];
-    for(let i=0;i<states.length;i++) {
-      const s=states[i];if(mod.isGoal(l,s)) {goals.push(i);continue;}
-      for(const d of K.ORDER) {
-        const r=step(l,s,d);if(!r) continue;
-        const k=mod.key(r.state);let j=index.get(k);
-        if(j===undefined) {j=states.length;index.set(k,j);states.push(r.state);back.push([]);}
-        back[j].push(i);
-      }
-    }
-    const far=states.map(()=>Infinity),q=goals.slice();goals.forEach(g=>far[g]=0);
-    for(let i=0;i<q.length;i++) for(const p of back[q[i]]) if(far[p]===Infinity) {far[p]=far[q[i]]+1;q.push(p);}
-    const dist=s=>far[index.get(mod.key(s))];
-    const plain=new Map([[point(l.goal.x,l.goal.y),0]]),pq=[l.goal];
-    for(let i=0;i<pq.length;i++) for(const p of neighbors(pq[i].x,pq[i].y)) {
-      const k=point(p.x,p.y);if(clear(p.x,p.y)&&!plain.has(k)) {plain.set(k,plain.get(point(pq[i].x,pq[i].y))+1);pq.push(p);}
-    }
-    let s=s0,run=0,max=0;
-    for(const d of K.solve(mod,l).path) {
-      const withIt=K.ORDER.filter(e=>{const r=step(l,s,e);return r&&!r.reset&&dist(r.state)===dist(s)-1;}).join('');
-      const here=plain.get(point(s.px,s.py));
-      const without=K.ORDER.filter(e=>{const x=s.px+K.DIRS[e][0],y=s.py+K.DIRS[e][1];return clear(x,y)&&plain.get(point(x,y))===here-1;}).join('');
-      run=withIt===without?run+1:0;max=Math.max(max,run);
-      s=step(l,s,d).state;
-    }
-    return max;
-  }
-  const mod={id:'w1-1',world:1,stage:1,title:'見張りの目をよける（仮）',kind:'オリジナル',memo:'W1-1 見張りの目をよける',view:{mode:'follow',whole:true},
-    levels:[
-  {
-    "id": "s1",
-    "name": "ステージ1",
-    "hint": "見張りは、向いている方の3マス先まで見ている（色がついた床）。目は壁や見張りの体でさえぎられる。色がついた床に入ると入口へ戻るので、入らずに出口まで行こう。",
-    "map": [
-      "#######",
-      "#.....#",
-      "#.....#",
-      "#.....#",
-      "#.S.G.#",
-      "#######"
-    ],
-    "guards": [
-      {
-        "x": 3,
-        "y": 3,
-        "dir": "S"
-      }
-    ],
-    "obstacles": [
-      "g0"
-    ]
-  },
-  {
-    "id": "s2",
-    "name": "ステージ2",
-    "hint": "見張りは、向いている方の3マス先まで見ている（色がついた床）。目は壁や見張りの体でさえぎられる。色がついた床に入ると入口へ戻るので、入らずに出口まで行こう。",
-    "harder": "見張りのすぐ横か後ろを通らないと進めない（一度下がって、見張りの裏へ回る）。",
-    "map": [
-      "########",
-      "##G....#",
-      "##...#.#",
-      "#....###",
-      "#......#",
-      "#...#..#",
-      "#S....##",
-      "#...#..#",
-      "########"
-    ],
-    "guards": [
-      {
-        "x": 2,
-        "y": 6,
-        "dir": "N"
-      }
-    ],
-    "obstacles": [
-      "g0"
-    ]
-  },
-  {
-    "id": "s3",
-    "name": "ステージ3",
-    "hint": "見張りは、向いている方の3マス先まで見ている（色がついた床）。目は壁や見張りの体でさえぎられる。色がついた床に入ると入口へ戻るので、入らずに出口まで行こう。",
-    "harder": "見張りが2人になり、2人の目の届く床にはさまれた所を通らないと進めない。",
-    "map": [
-      "########",
-      "#......#",
-      "#.G....#",
-      "#......#",
-      "#......#",
-      "#......#",
-      "#.#...##",
-      "#.S....#",
-      "########"
-    ],
-    "guards": [
-      {
-        "x": 3,
-        "y": 3,
-        "dir": "W"
-      },
-      {
-        "x": 5,
-        "y": 5,
-        "dir": "W"
-      }
-    ],
-    "obstacles": [
-      "g0",
-      "g1"
-    ]
-  },
-  {
-    "id": "s4",
-    "name": "ステージ4",
-    "hint": "見張りは、向いている方の3マス先まで見ている（色がついた床）。目は壁や見張りの体でさえぎられる。色がついた床に入ると入口へ戻るので、入らずに出口まで行こう。",
-    "harder": "ほかの見張りの体で目がさえぎられた所（体のかげ）を通らないと進めない。",
-    "map": [
-      "#########",
-      "#....#..#",
-      "#.G.....#",
-      "#....####",
-      "#.S.....#",
-      "#....#..#",
-      "#....#..#",
-      "##......#",
-      "#########"
-    ],
-    "guards": [
-      {
-        "x": 1,
-        "y": 3,
-        "dir": "E"
-      },
-      {
-        "x": 3,
-        "y": 3,
-        "dir": "S"
-      }
-    ],
-    "obstacles": [
-      "g0",
-      "g1"
-    ]
-  },
-  {
-    "id": "s5",
-    "name": "ステージ5",
-    "hint": "見張りは、向いている方の3マス先まで見ている（色がついた床）。目は壁や見張りの体でさえぎられる。色がついた床に入ると入口へ戻るので、入らずに出口まで行こう。",
-    "harder": "見張りが4人になり、目を横切らずに回り道をして、見張りの真後ろ（背中側）を通らないと進めない。2人の目の間も通り、3人の見張りのすぐ横か後ろを通る。下がって回り込む所も3か所になる。",
-    "map": [
-      "########",
-      "#.#....#",
-      "#....#.#",
-      "#...G..#",
-      "#......#",
-      "#......#",
-      "#......#",
-      "#......#",
-      "#......#",
-      "#...S..#",
-      "#......#",
-      "#......#",
-      "########"
-    ],
-    "guards": [
-      {
-        "x": 2,
-        "y": 4,
-        "dir": "E"
-      },
-      {
-        "x": 3,
-        "y": 6,
-        "dir": "E"
-      },
-      {
-        "x": 1,
-        "y": 8,
-        "dir": "E"
-      },
-      {
-        "x": 1,
-        "y": 7,
-        "dir": "N"
-      }
-    ],
-    "obstacles": [
-      "g0",
-      "g1",
-      "g2",
-      "g3"
-    ]
-  }
-],parse,initial:l=>({px:l.start.x,py:l.start.y}),step,key:s=>s.px+','+s.py,
-    isGoal:(l,s)=>s.px===l.goal.x&&s.py===l.goal.y,
-    instances:l=>l.guards.map((g,i)=>({id:'g'+i,label:'見張り '+(i+1)})),tests,
-    invariant(l,s) {
-      if(!floor(l,s.px,s.py)||l.bodies.includes(point(s.px,s.py))) return '自分が壁か見張りに重なっています';
-      if(sight(l).some(a=>a.has(point(s.px,s.py)))) return '見つかった位置に残っています';
-      return null;
-    },
-    checks:{
-      // 見張りの目は道をふさいで働き、全部を知っている人の最短の道では一度も見つからない。だから障害にする（決めたこと7）。
-      // 土台が「見張り1人ずつ目を消すと最短手数が短くなる」を確かめる（ステージごとの obstacles に見張りを並べる）
-      obstaclesWhy:'見張りの目は、目の届くマスをふさいで道を変える物で、知っている人は一度も見つからずに着く。目を1人ずつ消すと近道が開くことで、意味のある所に置いたかを確かめる。',
-      emptyRun:16,emptyRunWhy:'見張りに見つからずに歩く手は、全部「何もしない手」と数えられる（見張りが働くのは見つかった手だけ）。最短の道は全部、目をよけて歩く道なので、この数がそのまま最短手数の上限になる。ステージ5を段5に届かせるため、上限を16手にした（2026-12-15）。本当の決まり「目が道を変えていない所を続けて歩くのは3手まで」は、custom で別に確かめる（緩めていない）。',
-      custom(l,T) {
-        const normal=K.solve(mod,l),all=new Set(l.guards.map((g,i)=>'g'+i));
-        const easier=K.solve(mod,l,{blocked:all});
-        T.assert(normal.found&&easier.found&&easier.moves<normal.moves,'全視線で近道をふさぐこと');
-        // 試験4の代わり：目が道を変えていない所（目があっても無くても最短になる向きが同じ所）を続けて歩くのは3手まで
-        const run=freeRun(l,(x,y)=>floor(l,x,y)&&!l.bodies.includes(point(x,y)));
-        T.assert(run<=3,'見張りの目に関係なく続けて '+run+' 手歩きます');
-        return [];
-      }},
-    draw(R,l,s,anim) {
-      ground(R,l);
-      // 見える範囲（目から近い順のマス）を先に全員分描き、その上に見張りの人を描く
-      sight(l).forEach((seen,i)=>{
-        const g=l.guards[i],[dx,dy]=K.DIRS[g.dir],cells=[];
-        for(let n=1;n<=3&&seen.has(point(g.x+dx*n,g.y+dy*n));n++) cells.push({x:g.x+dx*n,y:g.y+dy*n});
-        R.sightCone(g.x,g.y,g.dir,cells,R.now);
-      });
-      l.guards.forEach(g=>R.person(g.x,g.y,g.dir,R.now));
-      player(R);
-    }};
-  K.register(mod);
-})(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
 
-(function(K) {
+  // その人（始めの場所 from）が、歩くこととワープで行ける部屋の全部。見えない壁も床とみなす（広めに見る）
+  function rooms(l, from) {
+    const seen = new Set([point(from.x, from.y)]), q = [from];
+    const add = p => { const k = point(p.x, p.y); if (!seen.has(k)) { seen.add(k); q.push(p); } };
+    for (let i = 0; i < q.length; i++) {
+      for (const p of neighbors(q[i].x, q[i].y)) if (floor(l, p.x, p.y)) add(p);
+      const part = l.at[q[i].y][q[i].x];
+      if (part?.kind === 'pair') add(part.to);
+    }
+    return seen;
+  }
+
+  // 混ぜた時に決まりが割れる置き方の一覧（文の配列。無ければ空）。ステージを作る画面でも、そのまま見せられる文にする
+  function problems(l) {
+    const out = [];
+    if (l.pal) {
+      const mine = rooms(l, l.start), pals = rooms(l, l.pal);
+      if ([...mine].some(k => pals.has(k))) out.push('自分の部屋と相棒の部屋が、つながっています（2人が同じマスに入れてしまう）。壁で分けて、ワープの床も、2人の部屋をまたがないように置いてください。');
+      if (!mine.has(point(l.goal.x, l.goal.y))) out.push('自分の部屋に、自分の出口がありません。');
+      if (!pals.has(point(l.palGoal.x, l.palGoal.y))) out.push('相棒の部屋に、相棒の出口がありません。');
+      if (l.w > PAL_MAX.w || l.h > PAL_MAX.h) out.push('相棒のいるステージは、横' + PAL_MAX.w + 'マス・縦' + PAL_MAX.h + 'マスまでです（2人とも見えるように、地図の全部を画面に映すため）。');
+    }
+    if (l.arrows.some(p => ride(l, p.x, p.y, null, NONE, l.start).invalid)) out.push('矢印の床が輪になっていて、運ばれたまま止まりません。');
+    if (l.pairs.flat().some(p => stuck(l, p))) out.push('ワープの床から、降りられません（まわりがふさがっているか、となりの矢印の床に押し戻される）。');
+    return out;
+  }
+  // ワープの床 pad に着いた人が、どう動いてもワープの床の外で止まれないか（となりの矢印に押し戻されて、ワープの床の間を行き来するだけの形も見つける）
+  function stuck(l, pad) {
+    const seen = new Set([point(pad.x, pad.y)]), q = [pad];
+    for (let i = 0; i < q.length; i++) for (const d of K.ORDER) {
+      const r = go(l, q[i].x, q[i].y, d, NONE, l.start);
+      if (!r.path.length || r.invalid) continue;
+      if (r.warp !== 'pair') return false;
+      const p = last(r.path), k = point(p.x, p.y);
+      if (!seen.has(k)) { seen.add(k); q.push(p); }
+    }
+    return true;
+  }
+
+  function initial(l) {
+    const s = { px: l.start.x, py: l.start.y };
+    if (l.pal) { s.ax = l.pal.x; s.ay = l.pal.y; }
+    if (l.hidden.length) s.glow = l.hidden.map(() => 0);
+    return s;
+  }
+  // 将来の動きに影響する物の全部
+  function key(s) {
+    let k = s.px + ',' + s.py;
+    if (s.ax !== undefined) k += ',' + s.ax + ',' + s.ay;
+    if (s.glow) k += ',' + s.glow.join('');
+    return s.invalid ? k + ',止まらない' : k;
+  }
+  const isGoal = (l, s) => !s.invalid && s.px === l.goal.x && s.py === l.goal.y && (!l.pal || (s.ax === l.palGoal.x && s.ay === l.palGoal.y));
+
+  // マス (x,y) に乗った人が、止まるまでに通るマス。dir は運ばれている向き（歩いて乗った時は null）。home はその人の始めの場所
+  //   path 通るマス（乗ったマスから。ワープは、乗った床・着いた床の順）　used 働いた部品　hits 当たった見えない壁　warp ワープの種類
+  function ride(l, x, y, dir, off, home) {
+    const r = { path: [], used: [], hits: [], warp: null, invalid: false }, seen = new Set();
+    const use = id => { if (!r.used.includes(id)) r.used.push(id); };
+    for (;;) {
+      r.path.push({ x, y });
+      const part = l.at[y][x], on = part && !off.has(part.id) ? part.kind : null;
+      if (on === 'pair' || on === 'reset') {
+        const to = on === 'pair' ? part.to : home;
+        use(part.id); r.warp = on; r.path.push({ x: to.x, y: to.y });
+        return r;
+      }
+      if (on === 'arrow') { dir = part.dir; use(part.id); }
+      if (!dir) return r;
+      if (on === 'stop') { use(part.id); return r; }
+      const k = point(x, y) + ',' + dir;
+      if (seen.has(k)) { r.invalid = true; return r; }
+      seen.add(k);
+      const nx = x + K.DIRS[dir][0], ny = y + K.DIRS[dir][1];
+      if (!floor(l, nx, ny)) return r;
+      const next = l.at[ny][nx];
+      if (next?.kind === 'hidden' && !off.has(next.id)) { use(next.id); r.hits.push(next.i); return r; }
+      x = nx; y = ny;
+    }
+  }
+  // (x,y) にいる人が d へ1歩動く。動けない時は path が空
+  function go(l, x, y, d, off, home) {
+    const nx = x + K.DIRS[d][0], ny = y + K.DIRS[d][1], none = { path: [], used: [], hits: [], warp: null, invalid: false };
+    if (!floor(l, nx, ny)) return none;
+    const part = l.at[ny][nx];
+    if (part?.kind === 'hidden' && !off.has(part.id)) return { ...none, used: [part.id], hits: [part.i] };
+    return ride(l, nx, ny, null, off, home);
+  }
+
+  const MSG = {
+    wall: '壁があるよ。3回動かす間、見えるよ。', pair: '別の部屋に着いたよ。床を覚えよう。', near: '同じ色の床へ移ったよ。', reset: '入口へ戻されたよ。',
+    // 相棒が戻されるのは、自分のやり直しではないので、難しさの物差し（難しさ/measure.cjs の FAIL_MSG）が失敗と数える言葉「入口へ」を使わない
+    palWall: '相棒の前に壁。3回動かす間、見えるよ。', bothWall: '2人の前に壁。3回動かす間、見えるよ。', palPair: '相棒が、同じ色の床へ移ったよ。', palReset: '相棒が、始めの場所に戻されたよ。',
+  };
+  const last = a => a[a.length - 1];
+
+  // 結果 {state, used, path?, msg?, solo?, pal?, invalid?}。動けない手は null
+  //   hits 光った見えない壁の番号 {me, pal}（自分が動けた手だけ）　path 自分が通るマス　warp 自分がワープした時の種類（pair 組の床・reset 入口へ戻す床）　pal 相棒が通るマス {path, warp}（相棒のいるステージで、相棒が動いた時）　solo 相棒だけ動かなかった手
+  function step(l, s, d, ctx) {
+    if (!K.DIRS[d] || s.invalid || isGoal(l, s)) return null;
+    const off = ctx?.blocked || NONE, state = { ...s };
+    if (s.glow) state.glow = s.glow.map(n => Math.max(0, n - 1));
+    const light = hits => hits.forEach(i => { state.glow[i] = 3; });
+    const me = go(l, s.px, s.py, d, off, l.start);
+    if (!me.path.length) {
+      if (!s.glow) return null;
+      light(me.hits);
+      return me.hits.length ? { state, used: me.used, msg: MSG.wall } : { state, used: [] };
+    }
+    const end = last(me.path), used = me.used.slice(), msgs = [], out = { state, used, path: me.path };
+    state.px = end.x; state.py = end.y;
+    // 相棒がいるステージでは、どちらに起きたかが分かるように「自分が、」を付ける
+    if (me.warp) { out.warp = me.warp; msgs.push((l.pal ? '自分が、' : '') + (me.warp === 'pair' && l.near.has(point(end.x, end.y)) ? MSG.near : MSG[me.warp])); }
+    light(me.hits); out.hits = { me: me.hits, pal: [] };
+    let invalid = me.invalid;
+    if (l.pal) {
+      const active = !off.has('pal'), pal = active ? go(l, s.ax, s.ay, MIRROR[d], off, l.pal) : null;
+      out.solo = !pal?.path.length;
+      if (active && out.solo) used.push('pal');
+      if (pal) {
+        pal.used.forEach(id => { if (!used.includes(id)) used.push(id); });
+        light(pal.hits); out.hits.pal = pal.hits;
+        if (!out.solo) {
+          const to = last(pal.path);
+          state.ax = to.x; state.ay = to.y; out.pal = { path: pal.path, warp: pal.warp };
+          if (pal.warp) msgs.push(pal.warp === 'pair' ? MSG.palPair : MSG.palReset);
+          invalid ||= pal.invalid;
+        }
+      }
+    }
+    const { me: mine, pal: pals } = out.hits;
+    if (mine.length || pals.length) msgs.push(mine.length && pals.length ? MSG.bothWall : mine.length ? MSG.wall : MSG.palWall);
+    if (invalid) { state.invalid = true; out.invalid = true; msgs.splice(0, msgs.length, '床のつながりを直す必要があります。'); }
+    if (msgs.length) out.msg = msgs.join('');
+    return out;
+  }
+
+  const instances = l => [
+    ...(l.pal ? [{ id: 'pal', label: '鏡写しの相棒' }] : []),
+    ...l.hidden.map((p, i) => ({ id: 'h' + i, label: '見えない壁 ' + (i + 1) })),
+    ...l.pairs.map((p, i) => ({ id: 'p' + i, label: 'ワープの組 ' + (i + 1) })),
+    ...l.resets.map((p, i) => ({ id: 'r' + i, label: '入口へ戻す床 ' + (i + 1) })),
+    ...l.arrows.map((p, i) => ({ id: 'a' + i, label: '矢印 ' + (i + 1) })),
+    ...l.stops.map((p, i) => ({ id: 's' + i, label: '止まる床 ' + (i + 1) })),
+  ];
+
+  function invariant(l, s) {
+    if (s.invalid) return '自動移動が同じ位置と向きを回り続けます';
+    if (!floor(l, s.px, s.py) || l.solid.has(point(s.px, s.py))) return '自分が、壁か地図の外にいます';
+    if (l.pal) {
+      if (!floor(l, s.ax, s.ay) || l.solid.has(point(s.ax, s.ay))) return '相棒が、壁か地図の外にいます';
+      if (s.px === s.ax && s.py === s.ay) return '2人が重なっています';
+    }
+    if (l.hidden.length && (s.glow.length !== l.hidden.length || s.glow.some(n => !Number.isInteger(n) || n < 0 || n > 3))) return '壁の表示が不正です';
+    return null;
+  }
+
+  // ---- 動きの見せ方 ----
+  // 1人分の動き：通る点（最初は今いる所）・点から点へかけるミリ秒・その区切りの種類
+  //   歩いて乗る1マスは140ミリ秒。運ばれ始めは少しためて240ミリ秒、あとは1マス170ミリ秒（歩くより少し遅くして、運ばれていると分かるように）。
+  //   運ばれる部分（ためた1マスを含む）が7マスを越える時は、合計がおよそ1.6秒になるまで1マスを短くする（70ミリ秒より短くはしない）。
+  //   ワープは、乗った床で消える280ミリ秒 → 行き先へ流れる（離れているほど長く300〜700ミリ秒） → 着いた床に現れる280ミリ秒
+  //   （2026-12-16 本人「一瞬でパッと移っていて、どこからどこへ動いたか分からない」）
+  function track(x, y, path, warp) {
+    const walked = warp ? path.slice(0, -1) : path, carried = walked.length - 1;
+    const each = carried > 7 ? Math.round(Math.min(170, Math.max(70, (1600 - 240) / (carried - 1)))) : 170;
+    const t = { path: [{ x, y }], ms: [], kinds: [] };
+    const add = (p, ms, kind) => { t.path.push(p); t.ms.push(ms); t.kinds.push(kind); };
+    walked.forEach((p, i) => add(p, i === 0 ? 140 : i === 1 ? 240 : each, i === 0 ? 'walk' : 'ride'));
+    if (warp) {
+      const a = last(walked), b = last(path), far = Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+      add(a, 280, 'out'); add(b, Math.min(700, Math.max(300, 180 + 30 * far)), 'fly'); add(b, 280, 'in');
+    }
+    t.total = t.ms.reduce((a, b) => a + b, 0);
+    return t;
+  }
+  // 2人分の動き。どちらも1マス歩くだけの手は null（土台のふつうの動き）
+  function tracks(l, from, r) {
+    if (!((r.path?.length || 0) > 1 || (r.pal?.path.length || 0) > 1)) return null;
+    return { me: track(from.px, from.py, r.path, r.warp), pal: r.pal ? track(from.ax, from.ay, r.pal.path, r.pal.warp) : null };
+  }
+  // 土台（core/ui.html）の motion：自分の動き。相棒のほうが長く動く時は、自分は着いた所で待つ
+  function motion(l, from, r) {
+    const t = tracks(l, from, r);
+    if (!t) return null;
+    const path = t.me.path.slice(), ms = t.me.ms.slice(), wait = (t.pal?.total || 0) - t.me.total;
+    if (wait > 0) { path.push(last(path)); ms.push(wait); }
+    return { path, ms };
+  }
+  // 動き始めてから ms ミリ秒の時の、いる所と、区切りの番号・種類・進み具合
+  function at(t, ms) {
+    let seg = 0, left = Math.max(0, ms);
+    while (seg < t.ms.length - 1 && left >= t.ms[seg]) { left -= t.ms[seg]; seg++; }
+    const u = Math.min(1, left / t.ms[seg]), a = t.path[seg], b = t.path[seg + 1];
+    return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u, seg, u, kind: ms >= t.total ? 'done' : t.kinds[seg], a: t.path[seg], b: t.path[seg + 1] };
+  }
+
+  // 画面の見せ方：相棒がいる時は、2人とも見えるように地図の全部。いない時は、自分のまわりだけ
+  const view = l => (l.pal ? { mode: 'fit' } : { mode: 'follow' });
+
+  function draw(R, l, s, anim) {
+    const c = R.ctx, tile = R.tile;
+    for (let y = 0; y < l.h; y++) for (let x = 0; x < l.w; x++)
+      if (l.walls[y][x]) R.wall(x, y); else if (l.floors[y][x]) R.floor(x, y);
+    R.entrance(l.start.x, l.start.y); R.goal(l.goal.x, l.goal.y, R.now);
+    // 相棒の出口は、光の枠が水色の階段
+    if (l.pal) R.goal(l.palGoal.x, l.palGoal.y, R.now, 0);
+    // 相棒が始めの場所へ戻されることがあるステージでは、戻る先が分かるように、そこにも入口と同じ敷物を出す
+    if (l.pal && l.resets.length) R.entrance(l.pal.x, l.pal.y);
+    const moving = !!(anim && anim.t < 1), t = moving ? tracks(l, anim.from, anim.result) : null, ms = moving ? anim.t * anim.dur : 0;
+    const me = t ? at(t.me, ms) : null, pal = t?.pal ? at(t.pal, ms) : null;
+    // 矢印の床は金属の板に黄色い矢じり（光が進む向きに流れる）。止まる床は赤い縁の黒い板。ヒントが「止」の床と呼ぶので、床に塗った字を残す
+    l.arrows.forEach(p => R.arrowFloor(p.x, p.y, p.dir, R.now));
+    l.stops.forEach(p => R.stopFloor(p.x, p.y, '止'));
+    // ワープの床は光る輪の石の台。同じ色の2枚がつながる。入口へ戻す床も同じ形で、色は組と重ならない色。
+    //   移る手は、1：乗った床の光の柱に包まれて消える　2：光の玉になって行き先へ流れる　3：着いた床の光の柱から現れる
+    const lit = p => Math.max(0, ...[me, pal].map(m => !m ? 0 : m.kind === 'out' && equal(p, m.a) ? m.u : m.kind === 'fly' && equal(p, m.a) ? 1 - m.u : m.kind === 'fly' && equal(p, m.b) ? m.u : m.kind === 'in' && equal(p, m.b) ? 1 - m.u : 0));
+    l.pairs.forEach((pair, i) => pair.forEach(p => R.warp(p.x, p.y, l.hues.pairs[i], R.now, lit(p))));
+    l.resets.forEach((p, j) => R.warp(p.x, p.y, l.hues.resets[j], R.now, lit(p)));
+    // 見えない壁は、見えていない間は床と同じ。ぶつかると、すき通った光の壁が見え、1手ごとにうすくなって消える（あと何回見えるかは濃さで分かる）
+    //   運ばれて当たる壁は、当たる人が着く時（最後の140ミリ秒）に光らせる。先に光ると、着く前にどこで止まるかが分かってしまう
+    if (l.hidden.length) {
+      const show = n => (n ? .25 + .25 * n : 0), f = anim?.from, hits = t && anim.result.hits;
+      const lightAt = i => {
+        const who = hits && (hits.me.includes(i) ? t.me : hits.pal.includes(i) ? t.pal || { total: 140 } : null);
+        return who ? Math.min(1, Math.max(0, (ms - who.total + 140) / 140)) : anim ? anim.e : 1;
+      };
+      l.hidden.forEach((p, i) => { const now = show(s.glow[i]), was = f ? show(f.glow[i]) : now; R.glassWall(p.x, p.y, was + (now - was) * lightAt(i), R.now); });
+    }
+    // 運ばれている間は、通ったマスに小さな光の点を残す（どこから運ばれてきたかが分かるように。着いたら消える）
+    [[t?.me, me], [t?.pal, pal]].forEach(([tr, m]) => {
+      if (!m || !tr.kinds.includes('ride')) return;
+      for (let k = 1; k <= m.seg; k++) {
+        if (tr.kinds[k - 1] !== 'walk' && tr.kinds[k - 1] !== 'ride') break;
+        const p = tr.path[k];
+        c.fillStyle = 'rgba(255,226,120,' + (.25 + .35 * k / (m.seg + 1)) + ')';
+        c.beginPath(); c.arc((p.x + .5) * tile, (p.y + .5) * tile, tile * .11, 0, Math.PI * 2); c.fill();
+      }
+    });
+    // 人：ワープの間は、消える・光の玉で流れる（来た床から光の線が伸びる）・現れる
+    const person = (m, x, y, paint) => {
+      if (!m || !['out', 'fly', 'in'].includes(m.kind)) { paint(x, y); return; }
+      if (m.kind !== 'fly') { c.save(); c.globalAlpha = m.kind === 'out' ? 1 - m.u : m.u; paint(m.b.x, m.b.y); c.restore(); return; }
+      const cx = (m.x + .5) * tile, cy = (m.y + .5) * tile;
+      c.save(); c.strokeStyle = 'rgba(170,235,255,.35)'; c.lineWidth = Math.max(2, tile * .08); c.lineCap = 'round';
+      c.beginPath(); c.moveTo((m.a.x + .5) * tile, (m.a.y + .5) * tile); c.lineTo(cx, cy); c.stroke();
+      const g = c.createRadialGradient(cx, cy, 0, cx, cy, tile * .42);
+      g.addColorStop(0, 'rgba(255,255,255,.95)'); g.addColorStop(.4, 'rgba(170,235,255,.75)'); g.addColorStop(1, 'rgba(170,235,255,0)');
+      c.fillStyle = g; c.beginPath(); c.arc(cx, cy, tile * .42, 0, Math.PI * 2); c.fill(); c.restore();
+    };
+    // 相棒は自分と同じ形の水色の子。左右は反対に動くので、顔も左右だけ反対を向く
+    if (l.pal) {
+      const f = anim?.from, u = anim ? anim.t : 1, face = MIRROR[R.facing] || R.facing;
+      const x = pal ? pal.x : f ? f.ax + (s.ax - f.ax) * u : s.ax, y = pal ? pal.y : f ? f.ay + (s.ay - f.ay) * u : s.ay;
+      person(pal, x, y, (px, py) => R.partner(px, py, face, R.now));
+    }
+    person(me, R.px, R.py, (px, py) => R.player(px, py, R.facing, R.now));
+  }
+
+  // 1手で起きた、混ざった動きの名前の一覧（ステージ作りと試験で、「どの解き方でも必ず要る動き」を確かめるために使う）
+  function events(l, r) {
+    const out = [];
+    const side = (who, path, warp) => {
+      const walked = warp ? path.slice(0, -1) : path, rode = walked.length > 1;
+      if (rode) out.push(who + '：運ばれる');
+      if (warp === 'pair') out.push(who + '：ワープ');
+      if (warp === 'pair' && rode) out.push(who + '：運ばれてワープ');
+      if (warp === 'reset') out.push(who + '：始めの場所へ戻る');
+      if (rode && !warp) { // 止まったマスから、運ばれていた向きの1マス先が見えない壁
+        const end = last(walked), part = l.at[end.y][end.x], b = walked[walked.length - 2];
+        const [dx, dy] = part?.kind === 'arrow' ? K.DIRS[part.dir] : [end.x - b.x, end.y - b.y];
+        if (part?.kind !== 'stop' && l.solid.has(point(end.x + dx, end.y + dy))) out.push(who + '：運ばれて見えない壁で止まる');
+      }
+    };
+    if (r.path) side('自分', r.path, r.warp);
+    if (r.pal) side('相棒', r.pal.path, r.pal.warp);
+    if (r.solo) out.push('相棒だけ動かない');
+    return out;
+  }
+
+  // 試験の手伝い：step が、元の状態と地図を変えないこと・知らない入力を受け付けないこと
+  function purity(T, l, s, d) {
+    const old = JSON.stringify(s), level = JSON.stringify(l);
+    step(l, s, d); T.strictEqual(JSON.stringify(s), old, '元の状態を変えない');
+    T.strictEqual(JSON.stringify(l), level, '地図を変えない');
+    T.strictEqual(step(l, s, '?'), null, '未知の入力を受け付けない');
+  }
+
+  K.parts = { parse, problems, rooms, initial, key, isGoal, step, instances, invariant, motion, tracks, view, draw, events, PAL_MAX, point, equal, floor, neighbors, distances, purity };
+  if (typeof module !== 'undefined' && module.exports) module.exports = K;
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>
+<script>(function(K) {
   'use strict';
   function tests(T) {
     const L=mod.parse({map:['#########','#G..#..H#','#...#...#','#S..#..A#','#########']});
@@ -784,40 +834,12 @@ const point=(x,y)=>x+','+y;
     T.throws(()=>mod.parse({map:['#########','#G....H.#','#S....A.#','#########']}),/区画/,'徒歩でつながない');
     purity(T,L,s,'E');
   }
-const point=(x,y)=>x+','+y;
-  const equal=(a,b)=>a.x===b.x&&a.y===b.y;
-  const floor=(l,x,y)=>!!l.floors[y]?.[x];
-  const neighbors=(x,y)=>K.ORDER.map(d=>({x:x+K.DIRS[d][0],y:y+K.DIRS[d][1]}));
-  function base(def) {
-    const l={...K.parseMap(def.map),map:def.map,def};
-    if(l.marks.S?.length!==1||l.marks.G?.length!==1) throw Error('入口と出口は1つずつ必要です');
-    return l;
-  }
-  function distances(l,blocked=new Set(),target=l.goal) {
-    const out=new Map(),q=[target];out.set(point(target.x,target.y),0);
-    for(let i=0;i<q.length;i++) for(const p of neighbors(q[i].x,q[i].y)) {
-      const k=point(p.x,p.y);
-      if(floor(l,p.x,p.y)&&!blocked.has(k)&&!out.has(k)) {out.set(k,out.get(point(q[i].x,q[i].y))+1);q.push(p);}
-    }
-    return out;
-  }
-  function purity(T,l,s,d) {
-    const old=JSON.stringify(s),level=JSON.stringify(l);
-    step(l,s,d);T.strictEqual(JSON.stringify(s),old,'元の状態を変えない');
-    T.strictEqual(JSON.stringify(l),level,'地図を変えない');
-    T.strictEqual(step(l,s,'?'),null,'未知の入力を受け付けない');
-  }
-  function ground(R,l) {
-    for(let y=0;y<l.h;y++) for(let x=0;x<l.w;x++)
-      if(l.walls[y][x]) R.wall(x,y);else if(l.floors[y][x]) R.floor(x,y);
-    R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);
-  }
-  function player(R) {R.player(R.px,R.py,R.facing,R.now);}
+  // 動き（step）・描き方・地図の読み方は、ほかの仕掛けと混ぜて置けるように、共通の土台 core/parts.js にある。ここには、このジムだけの置き方の決まり・試験・ステージを書く
+  const P=K.parts,{point,equal,distances,purity,step}=P;
 
   function parse(def) {
-    const l=base(def);
-    if(l.marks.A?.length!==1||l.marks.H?.length!==1) throw Error('相棒と相棒の出口が必要です');
-    l.pal=l.marks.A[0];l.palGoal=l.marks.H[0];
+    const l=P.parse(def);
+    if(!l.pal) throw Error('相棒と相棒の出口が必要です');
     l.left=[...distances(l,new Set(),l.start).keys()];
     l.right=[...distances(l,new Set(),l.pal).keys()];
     if(l.left.some(k=>l.right.includes(k))||!l.left.includes(point(l.goal.x,l.goal.y))||!l.right.includes(point(l.palGoal.x,l.palGoal.y))) throw Error('2つの区画を分け、各出口につないでください');
@@ -826,16 +848,6 @@ const point=(x,y)=>x+','+y;
     const leftMax=Math.max(...l.left.map(k=>+k.split(',')[0])),rightMin=Math.min(...l.right.map(k=>+k.split(',')[0]));
     if(leftMax>=rightMin) throw Error('相棒の区画は、自分の区画より右に置いてください');
     return l;
-  }
-  function step(l,s,d,ctx={blocked:new Set()}) {
-    if(!K.DIRS[d]||mod.isGoal(l,s)) return null;
-    const [dx,dy]=K.DIRS[d],active=!ctx.blocked?.has('pal');
-    // 自分が壁で止まる時は、どちらも動かない（相棒は、自分が動いた時だけ鏡写しに動こうとする。2026-12-15 本人が決めた）
-    if(!l.left.includes(point(s.px+dx,s.py+dy))) return null;
-    const pal=active&&l.right.includes(point(s.ax-dx,s.ay+dy));
-    // 使った＝相棒だけ壁で止まり、2人の位置のずれが変わった手だけ（2人とも動いた手は、出口に乗っても数えない）
-    return {state:{px:s.px+dx,py:s.py+dy,ax:s.ax-(pal?dx:0),ay:s.ay+(pal?dy:0)},
-      used:active&&!pal?['pal']:[],solo:!pal};
   }
   function alignment(l) {
     const sol=K.solve(mod,l);let s=mod.initial(l),solo=0;
@@ -927,9 +939,7 @@ const point=(x,y)=>x+','+y;
     "harder": "いちばん広く遠く、長い外れの道がいくつもある。反対側の壁でのずらし直しと、相棒を出口から遠ざけて回す手と、出口に一度乗ってからどく手が要る。"
   }
 ],parse,
-    initial:l=>({px:l.start.x,py:l.start.y,ax:l.pal.x,ay:l.pal.y}),step,key:s=>[s.px,s.py,s.ax,s.ay].join(','),
-    isGoal:(l,s)=>s.px===l.goal.x&&s.py===l.goal.y&&s.ax===l.palGoal.x&&s.ay===l.palGoal.y,
-    instances:()=>[{id:'pal',label:'鏡写しの相棒'}],tests,
+    initial:P.initial,step,key:P.key,isGoal:P.isGoal,instances:P.instances,motion:P.motion,draw:P.draw,tests,
     invariant(l,s) {
       if(!l.left.includes(point(s.px,s.py))||!l.right.includes(point(s.ax,s.ay))) return '2人が区画から出ています';
       if(s.px===s.ax&&s.py===s.ay) return '2人が重なっています';
@@ -941,530 +951,9 @@ const point=(x,y)=>x+','+y;
       const synchronized={...mod,step(l,s,d,c) {const r=step(l,s,d,c);return r?.solo?null:r;}};
       T.assert(!K.solve(synchronized,l).found,'片方だけ動く手が無くても解けます');
       return [];
-    }},
-    draw(R,l,s,anim) {
-      ground(R,l);
-      // 相棒は自分と同じ形の水色の子。左右は反対に動くので、顔も左右だけ反対を向く。相棒の出口は、光の枠が水色の階段
-      const f=anim?.from,u=anim?anim.t:1,ax=f?f.ax+(s.ax-f.ax)*u:s.ax,ay=f?f.ay+(s.ay-f.ay)*u:s.ay;
-      const face={E:'W',W:'E'}[R.facing]||R.facing;
-      const pal=()=>{R.goal(l.palGoal.x,l.palGoal.y,R.now,0);R.partner(ax,ay,face,R.now);};
-      pal();player(R);
-    }};
+    }}};
   K.register(mod);
-})(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
-
-(function(K) {
-  'use strict';
-  function tests(T) {
-    const L=mod.parse({map:['#########','#...G...#','####D####','#a.b.c.d#','#S......#','#########'],answer:['a','b'],cols:4,clues:[{type:'left',value:0}]});
-    const s=mod.initial(L),at=(x,y,mask=0)=>({...s,px:x,py:y,mask});
-    T.strictEqual(step(L,at(3,4),'N').state.mask,2,'任意の順で解除');
-    const one=step(L,at(1,4),'N').state;
-    T.strictEqual(step(L,one,'N').state.mask,1,'同じ箱は2個分にしない');
-    T.strictEqual(step(L,at(5,4,1),'N').state.mask,0,'外れで解除を戻す');
-    T.strictEqual(step(L,at(5,4),'N').state.mask,0,'未解除の外れも0');
-    T.strictEqual(step(L,at(2,4),'N').state.mask,0,'斜めを調べない');
-    T.assert(!adjacent(3,4,4),'段の端はつながらない');
-    T.strictEqual(step(L,at(5,4,3),'N'),null,'開いた後は調べても変わらない');
-    T.deepEqual(L.answer,['a','b'],'外れても答えは固定');
-    T.strictEqual(step(L,at(4,3),'N'),null,'閉じた扉は通れない');
-    T.assert(step(L,at(4,3,3),'N'),'2つ解除で扉を通れる');
-    T.strictEqual(step(L,at(1,4),'N',{blocked:new Set(['lock'])}),null,'全体の無効化');
-    T.strictEqual(step(L,at(1,4),'N',{blocked:new Set(['switch0'])}),null,'片方だけ無効化');
-    T.assert(step(L,at(3,4),'N',{blocked:new Set(['switch0'])}),'もう一方は調べられる');
-    const ambiguous={...L.def,clues:[]};
-    T.throws(()=>mod.parse(ambiguous),/ヒント/,'複数解を拒否');
-    T.throws(()=>mod.parse({...L.def,clues:[{type:'row',value:9}]}),/ヒント/,'答えなしを拒否');
-    purity(T,L,at(1,4),'N');
-  }
-const point=(x,y)=>x+','+y;
-  const equal=(a,b)=>a.x===b.x&&a.y===b.y;
-  const floor=(l,x,y)=>!!l.floors[y]?.[x];
-  const neighbors=(x,y)=>K.ORDER.map(d=>({x:x+K.DIRS[d][0],y:y+K.DIRS[d][1]}));
-  function base(def) {
-    const l={...K.parseMap(def.map),map:def.map,def};
-    if(l.marks.S?.length!==1||l.marks.G?.length!==1) throw Error('入口と出口は1つずつ必要です');
-    return l;
-  }
-  function distances(l,blocked=new Set(),target=l.goal) {
-    const out=new Map(),q=[target];out.set(point(target.x,target.y),0);
-    for(let i=0;i<q.length;i++) for(const p of neighbors(q[i].x,q[i].y)) {
-      const k=point(p.x,p.y);
-      if(floor(l,p.x,p.y)&&!blocked.has(k)&&!out.has(k)) {out.set(k,out.get(point(q[i].x,q[i].y))+1);q.push(p);}
-    }
-    return out;
-  }
-  function purity(T,l,s,d) {
-    const old=JSON.stringify(s),level=JSON.stringify(l);
-    step(l,s,d);T.strictEqual(JSON.stringify(s),old,'元の状態を変えない');
-    T.strictEqual(JSON.stringify(l),level,'地図を変えない');
-    T.strictEqual(step(l,s,'?'),null,'未知の入力を受け付けない');
-  }
-  function ground(R,l) {
-    for(let y=0;y<l.h;y++) for(let x=0;x<l.w;x++)
-      if(l.walls[y][x]) R.wall(x,y);else if(l.floors[y][x]) R.floor(x,y);
-    R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);
-  }
-  function player(R) {R.player(R.px,R.py,R.facing,R.now);}
-
-  const adjacent=(a,b,cols)=>Math.abs(a%cols-b%cols)+Math.abs(Math.floor(a/cols)-Math.floor(b/cols))===1;
-  function candidates(n,cols,clues) {
-    const pairs=[];
-    for(let a=0;a<n;a++) for(let b=a+1;b<n;b++) if(adjacent(a,b,cols)&&clues.every(c=>{
-      if(c.type==='contains') return a===c.value||b===c.value;
-      if(c.type==='not') return a!==c.value&&b!==c.value;
-      if(c.type==='axis') return c.value==='row'?Math.floor(a/cols)===Math.floor(b/cols):a%cols===b%cols;
-      if(c.type==='row') return Math.floor(a/cols)===c.value&&Math.floor(b/cols)===c.value;
-      if(c.type==='left') return Math.min(a%cols,b%cols)===c.value;
-      return false;
-    })) pairs.push([a,b]);
-    return pairs;
-  }
-  function parse(def) {
-    const l=base(def);l.boxes=Object.keys(l.marks).filter(c=>/^[a-h]$/.test(c)).sort().map(c=>{
-      if(l.marks[c].length!==1) throw Error('箱が重複しています');return {...l.marks[c][0],code:c};
-    });
-    l.door=l.marks.D?.[0];l.cols=def.cols;l.clues=def.clues||[];l.answer=def.answer?.slice();
-    if(!l.door||l.marks.D.length!==1||l.boxes.length<4||!Number.isInteger(l.cols)||!l.answer||l.answer.length!==2||new Set(l.answer).size!==2) throw Error('箱・2つの答え・扉を置いてください');
-    const answers=l.answer.map(a=>l.boxes.findIndex(b=>b.code===a));
-    const pairs=candidates(l.boxes.length,l.cols,l.clues);
-    if(pairs.length!==1||!pairs[0].every(i=>answers.includes(i))) throw Error('ヒントで答えを1組にしてください');
-    l.clues.forEach((c,i)=>{if(candidates(l.boxes.length,l.cols,l.clues.filter((_,j)=>j!==i)).length<=1) throw Error('ヒントが余分です');});
-    l.boxes.forEach((b,i)=>{
-      if(b.x!==l.boxes[0].x+(i%l.cols)*2||b.y!==l.boxes[0].y+Math.floor(i/l.cols)*2) throw Error('箱の表の並びが違います');
-    });
-    return l;
-  }
-  function step(l,s,d,ctx={blocked:new Set()}) {
-    if(!K.DIRS[d]||mod.isGoal(l,s)) return null;
-    const [dx,dy]=K.DIRS[d],x=s.px+dx,y=s.py+dy;
-    if(!floor(l,x,y)) return null;
-    const box=l.boxes.find(b=>b.x===x&&b.y===y);
-    if(box) {
-      if(s.mask===3) return null;
-      const i=l.answer.indexOf(box.code);
-      if(i>=0&&(ctx.blocked?.has('lock')||ctx.blocked?.has('switch'+i))) return null;
-      const mask=i<0?0:s.mask|(1<<i);
-      return {state:{...s,mask},used:['lock'],msg:i<0?'空っぽ。はじめから探そう。':mask===3?'2つそろった！ 扉が開いた。':'1つ見つかった！'};
-    }
-    if(x===l.door.x&&y===l.door.y&&s.mask!==3) return null;
-    return {state:{...s,px:x,py:y},used:x===l.door.x&&y===l.door.y?['lock']:[]};
-  }
-  const mod={id:'w1-3',world:1,stage:3,title:'ヒントで当てるスイッチ探し（仮）',kind:'マス目に直す',memo:'W1-3 ヒントで当てるスイッチ探し',view:{mode:'follow',whole:true},
-    levels:[
-  {
-    "id": "s1",
-    "name": "ステージ1",
-    "map": [
-      "#####",
-      "#G###",
-      "#D###",
-      "#..##",
-      "#a.b#",
-      "##..#",
-      "#cSd#",
-      "#####"
-    ],
-    "cols": 2,
-    "answer": [
-      "a",
-      "b"
-    ],
-    "clues": [
-      {
-        "type": "row",
-        "value": 0
-      }
-    ],
-    "hint": "箱にぶつかると中を調べられる。当たりは、箱の並びで上下か左右にとなり合う2つ（ななめは入らない）。外れの箱を調べると、見つけた当たりも元に戻る。2つとも見つけると扉が開く。ヒント：2つとも上の段。"
-  },
-  {
-    "id": "s2",
-    "name": "ステージ2",
-    "map": [
-      "#########",
-      "#######G#",
-      "#######D#",
-      "#a#b#c#.#",
-      "#.S.....#",
-      "#d#e#f###",
-      "#########"
-    ],
-    "cols": 3,
-    "answer": [
-      "e",
-      "f"
-    ],
-    "clues": [
-      {
-        "type": "contains",
-        "value": 5
-      },
-      {
-        "type": "row",
-        "value": 1
-      }
-    ],
-    "hint": "箱にぶつかると中を調べられる。当たりは、箱の並びで上下か左右にとなり合う2つ（ななめは入らない）。外れの箱を調べると、見つけた当たりも元に戻る。2つとも見つけると扉が開く。ヒント：2つとも下の段。6番の箱をふくむ。",
-    "harder": "箱が6つになり、2つのヒント（段と、ふくむ箱）を重ねないと1組に決まらない。"
-  },
-  {
-    "id": "s3",
-    "name": "ステージ3",
-    "map": [
-      "#######",
-      "##.G###",
-      "##D####",
-      "##S..##",
-      "#a.b.c#",
-      "##.#.##",
-      "#d.e.f#",
-      "#######"
-    ],
-    "cols": 3,
-    "answer": [
-      "b",
-      "e"
-    ],
-    "clues": [
-      {
-        "type": "not",
-        "value": 0
-      },
-      {
-        "type": "not",
-        "value": 5
-      },
-      {
-        "type": "axis",
-        "value": "col"
-      }
-    ],
-    "hint": "箱にぶつかると中を調べられる。当たりは、箱の並びで上下か左右にとなり合う2つ（ななめは入らない）。外れの箱を調べると、見つけた当たりも元に戻る。2つとも見つけると扉が開く。ヒント：上下に並ぶ2つ。1番と6番の箱はふくまない。",
-    "harder": "「ふくまない」ヒントで候補を除く（ヒント3つ）。出口へ向かうだけでは当たりの箱に触れず、出口から一度遠ざかってから戻る手が要る。",
-    "grade": 3,
-    "gradeWhy": "難しさの物差しは答えを知っている前提で測るので、ヒントで絞る推理の量が点に入らない（このジムの点はいつも 1＋0.5×2＋0.1×最短手数で、2.8〜3.3）。推理の段数（箱の数・ヒントの数と種類）と、出口から遠ざかる手の数で、ステージの順に段を1つずつ上げた（2026-12-15）。"
-  },
-  {
-    "id": "s4",
-    "name": "ステージ4",
-    "map": [
-      "#########",
-      "######.G#",
-      "######D##",
-      "####....#",
-      "#a.b.c#d#",
-      "##...S###",
-      "#e.f.g.h#",
-      "####...##",
-      "#########"
-    ],
-    "cols": 4,
-    "answer": [
-      "b",
-      "f"
-    ],
-    "clues": [
-      {
-        "type": "not",
-        "value": 4
-      },
-      {
-        "type": "contains",
-        "value": 5
-      },
-      {
-        "type": "not",
-        "value": 6
-      }
-    ],
-    "hint": "箱にぶつかると中を調べられる。当たりは、箱の並びで上下か左右にとなり合う2つ（ななめは入らない）。外れの箱を調べると、見つけた当たりも元に戻る。2つとも見つけると扉が開く。ヒント：6番の箱をふくむ。5番と7番の箱はふくまない。",
-    "harder": "箱が8つになり、向きのヒントが無いので、ふくむ箱の上下左右の全部を比べて除く。出口から一度遠ざかってから戻る手が要る。",
-    "grade": 4,
-    "gradeWhy": "難しさの物差しは答えを知っている前提で測るので、ヒントで絞る推理の量が点に入らない（このジムの点はいつも 1＋0.5×2＋0.1×最短手数で、2.8〜3.3）。推理の段数（箱の数・ヒントの数と種類）と、出口から遠ざかる手の数で、ステージの順に段を1つずつ上げた（2026-12-15）。"
-  },
-  {
-    "id": "s5",
-    "name": "ステージ5",
-    "map": [
-      "#########",
-      "#G.######",
-      "##D######",
-      "##.#S####",
-      "#a.b.c#d#",
-      "##......#",
-      "#e.f#g#h#",
-      "#########"
-    ],
-    "cols": 4,
-    "answer": [
-      "e",
-      "f"
-    ],
-    "clues": [
-      {
-        "type": "not",
-        "value": 0
-      },
-      {
-        "type": "not",
-        "value": 1
-      },
-      {
-        "type": "not",
-        "value": 3
-      },
-      {
-        "type": "not",
-        "value": 6
-      }
-    ],
-    "hint": "箱にぶつかると中を調べられる。当たりは、箱の並びで上下か左右にとなり合う2つ（ななめは入らない）。外れの箱を調べると、見つけた当たりも元に戻る。2つとも見つけると扉が開く。ヒント：1番・2番・4番・7番の箱はふくまない。",
-    "harder": "ふくむ箱も向きも無く、4つの「ふくまない」から、残った箱の中でとなり合う組を探す。出口から遠ざかる手が、間を空けて2回要る（入口から箱の間の通路へ下りる時と、左下の当たりの箱の前へ下りる時）。",
-    "grade": 5,
-    "gradeWhy": "難しさの物差しは答えを知っている前提で測るので、ヒントで絞る推理の量が点に入らない（このジムの点はいつも 1＋0.5×2＋0.1×最短手数で、2.8〜3.3）。推理の段数（箱の数・ヒントの数と種類）と、出口から遠ざかる手の数で、ステージの順に段を1つずつ上げた（2026-12-15）。"
-  }
-],
-    parse,initial:l=>({px:l.start.x,py:l.start.y,mask:0}),step,key:s=>[s.px,s.py,s.mask].join(','),
-    isGoal:(l,s)=>s.mask===3&&s.px===l.goal.x&&s.py===l.goal.y,
-    instances:()=>[{id:'lock',label:'2つのスイッチと扉'}],tests,
-    invariant(l,s) {
-      if(!floor(l,s.px,s.py)||l.boxes.some(b=>s.px===b.x&&s.py===b.y)) return '自分が箱か壁に重なっています';
-      if(s.mask<0||s.mask>3) return '解除状態が不正です';
-      if(s.px===l.door.x&&s.py===l.door.y&&s.mask!==3) return '閉じた扉に入っています';
-      return null;
-    },
-    checks:{custom(l,T) {
-      const solid=new Set([...l.boxes,l.door].map(b=>point(b.x,b.y))),reachable=distances(l,solid,l.start);
-      l.boxes.forEach(b=>T.assert(neighbors(b.x,b.y).some(p=>reachable.has(point(p.x,p.y))),'触れない箱があります'));
-      for(let i=0;i<2;i++) T.assert(!K.solve(mod,l,{blocked:new Set(['switch'+i])}).found,'片方のスイッチだけで解けます');
-      T.assert(candidates(l.boxes.length,l.cols,l.clues).length===1,'ヒントが一意ではありません');
-      return [];
-    }},
-    draw(R,l,s,anim) {
-      ground(R,l);
-      // 箱は番号の札を付けた木の箱。当たりを見つけた箱はふたが開いて緑に光る（外れで全部閉じる）。動いている間は、ふたが少しずつ動く
-      const found=(st,b)=>st.mask&(1<<l.answer.indexOf(b.code))?1:0,f=anim?.from,k=anim?anim.e:1;
-      l.boxes.forEach((b,i)=>{const now=found(s,b),was=f?found(f,b):now;R.chest(b.x,b.y,was+(now-was)*k,i+1);});
-      // 扉は入口の下の境目に立つ（となりの壁の手前の面とそろう）。2つ見つけると開く
-      const open=st=>st.mask===3?1:0;
-      R.door(l.door.x,l.door.y,'S',f?open(f)+(open(s)-open(f))*k:open(s),2);
-      player(R);
-    }};
-  K.register(mod);
-})(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
-
-(function(K) {
-  'use strict';
-  function tests(T) {
-    const L=mod.parse({map:['#########','#......G#','#..T#...#','#.TT....#','#S......#','#########']});
-    const s={...mod.initial(L),px:2,py:4},r=step(L,s,'N');
-    T.strictEqual(r.state.cut,2,'正面の1本だけ切る');
-    T.deepEqual([r.state.px,r.state.py],[2,4],'切っても進まない');
-    const walk=step(L,r.state,'N');
-    T.strictEqual(walk.state.py,3,'次の入力で進む');
-    const second=step(L,walk.state,'E');
-    T.assert(second.state.cut!==r.state.cut,'連続した木を別々に切る');
-    T.strictEqual(second.state.px,2);
-    T.strictEqual(step(L,{...r.state,px:1,py:3},'E').state.px,2,'切った跡へ横から入る');
-    const wall=step(L,{...mod.initial(L),px:2,py:2},'E');
-    T.strictEqual(step(L,step(L,wall.state,'E').state,'E'),null,'木の後ろの壁は残る');
-    T.strictEqual(step(L,mod.initial(L),'W'),null,'壁は切らない');
-    T.strictEqual(step(L,mod.initial(L),'E').state.cut,0,'床は切らない');
-    T.deepEqual(mod.initial(L),{px:1,py:4,cut:0},'やり直しで全木を戻す');
-    T.assert(step(L,walk.state,'S').state.cut===2,'歩いて戻っても復活しない');
-    T.assert(r.state.py!==L.start.y-1,'戻り道を切っても自動移動しない');
-    T.strictEqual(step(L,s,'N',{blocked:new Set(['t1'])}),null,'止めた木は残る');
-    T.assert(mod.isGoal(L,{...mod.initial(L),px:L.goal.x,py:L.goal.y}),'全部切る条件は足さない');
-    purity(T,L,s,'N');
-  }
-const point=(x,y)=>x+','+y;
-  const equal=(a,b)=>a.x===b.x&&a.y===b.y;
-  const floor=(l,x,y)=>!!l.floors[y]?.[x];
-  const neighbors=(x,y)=>K.ORDER.map(d=>({x:x+K.DIRS[d][0],y:y+K.DIRS[d][1]}));
-  function base(def) {
-    const l={...K.parseMap(def.map),map:def.map,def};
-    if(l.marks.S?.length!==1||l.marks.G?.length!==1) throw Error('入口と出口は1つずつ必要です');
-    return l;
-  }
-  function distances(l,blocked=new Set(),target=l.goal) {
-    const out=new Map(),q=[target];out.set(point(target.x,target.y),0);
-    for(let i=0;i<q.length;i++) for(const p of neighbors(q[i].x,q[i].y)) {
-      const k=point(p.x,p.y);
-      if(floor(l,p.x,p.y)&&!blocked.has(k)&&!out.has(k)) {out.set(k,out.get(point(q[i].x,q[i].y))+1);q.push(p);}
-    }
-    return out;
-  }
-  function purity(T,l,s,d) {
-    const old=JSON.stringify(s),level=JSON.stringify(l);
-    step(l,s,d);T.strictEqual(JSON.stringify(s),old,'元の状態を変えない');
-    T.strictEqual(JSON.stringify(l),level,'地図を変えない');
-    T.strictEqual(step(l,s,'?'),null,'未知の入力を受け付けない');
-  }
-  function ground(R,l) {
-    for(let y=0;y<l.h;y++) for(let x=0;x<l.w;x++)
-      if(l.walls[y][x]) R.wall(x,y);else if(l.floors[y][x]) R.floor(x,y);
-    R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);
-  }
-  function player(R) {R.player(R.px,R.py,R.facing,R.now);}
-
-  function parse(def) {
-    const l=base(def);l.trees=l.marks.T||[];
-    if(l.trees.length>12) throw Error('木が多すぎます');return l;
-  }
-  function step(l,s,d,ctx={blocked:new Set()}) {
-    if(!K.DIRS[d]||mod.isGoal(l,s)) return null;
-    const [dx,dy]=K.DIRS[d],x=s.px+dx,y=s.py+dy;
-    if(!floor(l,x,y)) return null;
-    const i=l.trees.findIndex(t=>t.x===x&&t.y===y);
-    if(i>=0&&!(s.cut&(1<<i))) {
-      if(ctx.blocked?.has('t'+i)) return null;
-      return {state:{...s,cut:s.cut|(1<<i)},used:['t'+i],msg:'木を切った！ もう1歩で進めるよ。'};
-    }
-    return {state:{...s,px:x,py:y},used:[]};
-  }
-  const mod={id:'w1-4',world:1,stage:4,title:'切れる木で道を開く（仮）',kind:'本家どおり',memo:'W1-4 切れる木で道を開く',view:{mode:'follow',whole:true},
-    levels:[
-  {
-    "id": "s1",
-    "name": "ステージ1",
-    "map": [
-      "########",
-      "#####.S#",
-      "###.T.##",
-      "#GT.####",
-      "########"
-    ],
-    "hint": "木の方へ進むと、その1本を切るよ。切った時は動かないので、同じ向きにもう1歩で切り株の上へ進もう。"
-  },
-  {
-    "id": "s2",
-    "name": "ステージ2",
-    "map": [
-      "########",
-      "#S.#####",
-      "##..####",
-      "###T####",
-      "###..###",
-      "####T###",
-      "####..##",
-      "#####T##",
-      "#####T##",
-      "#####.G#",
-      "########"
-    ],
-    "hint": "木の方へ進むと、その1本を切るよ。切った時は動かないので、同じ向きにもう1歩で切り株の上へ進もう。1回ぶつかって切れるのは、1本だけだよ。",
-    "harder": "木が2本続く所がある（切り株の上から、すぐ次の木を切る手が要る）。要る木を2本から4本に増やした。"
-  },
-  {
-    "id": "s3",
-    "name": "ステージ3",
-    "map": [
-      "#########",
-      "#....####",
-      "#T#######",
-      "#..T.####",
-      "#T##G####",
-      "#..######",
-      "##T####S#",
-      "##T####.#",
-      "##..T.#.#",
-      "#####.T.#",
-      "#########"
-    ],
-    "hint": "木の方へ進むと、その1本を切るよ。切った時は動かないので、同じ向きにもう1歩で切り株の上へ進もう。切る前に、その木の先がどこへ続くか見よう。",
-    "harder": "出口から一度遠ざかって歩く手が要る（いちばん少なくて7手）。要る木を6本に増やし、木でふさいだ行き止まりの分かれ道を1つ置いた（木の先が曲がりながら4マス続き、出口へ向かって見える）。",
-    "detours": [
-      "t0"
-    ],
-    "detoursWhy": "要る道から分かれる行き止まりの道（寄り道）を、木でふさいで置く。木の先は曲がりながら4マス続き、端は分かれ目より出口に近いので、出口へ続くように見え、先までたどって比べないと見分けられない（本家 Let's Go の2択のツタの分かれ道を、この仕掛けに合わせて行き止まりにした物）。分かれ道の床は、迷わせる役のある床として残す（役の無い床の決まりは、分かれ道の中だけ外す）。この仕掛けは切ると床が増えるだけで、どの手も歩いて戻れるので、切ると必ずクリアできなくなる木（罠）は作れない。難しさの物差しは同じ寄り道を要る木を切るたびに数え直す（選ぶ所1・点6.5）。1回だけ数えると点6.5（段3）。寄り道を外すと段3（点5.5）。"
-  },
-  {
-    "id": "s4",
-    "name": "ステージ4",
-    "map": [
-      "#########",
-      "#.T..T..#",
-      "#.##T##T#",
-      "#T##.#..#",
-      "#T#..#T##",
-      "#.####.##",
-      "#.T.#..##",
-      "#T#G#S###",
-      "#..######",
-      "##..#####",
-      "#########"
-    ],
-    "hint": "木の方へ進むと、その1本を切るよ。切った時は動かないので、同じ向きにもう1歩で切り株の上へ進もう。分かれ道では、どちらの道も先までたどってみよう。",
-    "harder": "切ると出口から遠ざかる向きの木を切る手が要る（いちばん少なくて3本）。要る木を7本に、行き止まりの分かれ道を1つから2つに増やした。",
-    "detours": [
-      "t2",
-      "t8"
-    ],
-    "detoursWhy": "要る道から分かれる行き止まりの道（寄り道）を、木でふさいで置く。木の先は曲がりながら3・4マス続き、端は分かれ目より出口に近いので、出口へ続くように見え、先までたどって比べないと見分けられない（本家 Let's Go の2択のツタの分かれ道を、この仕掛けに合わせて行き止まりにした物）。分かれ道の床は、迷わせる役のある床として残す（役の無い床の決まりは、分かれ道の中だけ外す）。この仕掛けは切ると床が増えるだけで、どの手も歩いて戻れるので、切ると必ずクリアできなくなる木（罠）は作れない。難しさの物差しは同じ寄り道を要る木を切るたびに数え直す（選ぶ所4・点11）。1回だけ数えると点8.4（段4）。寄り道を外すと段3（点6.4）。"
-  },
-  {
-    "id": "s5",
-    "name": "ステージ5",
-    "map": [
-      "#########",
-      "###...T##",
-      "###S##T##",
-      "######..#",
-      "#.G#..#T#",
-      "#T#.#.T.#",
-      "#.#..##.#",
-      "#.##.##T#",
-      "#T##T##.#",
-      "#..T..T.#",
-      "#########"
-    ],
-    "hint": "木の方へ進むと、その1本を切るよ。切った時は動かないので、同じ向きにもう1歩で切り株の上へ進もう。切り株の上に立ったら、まわりの木も見てみよう。",
-    "harder": "切り株の上で曲がって、横の木を切る手が要る（曲がり角に2本続く木）。要る木を8本に増やした。行き止まりの分かれ道は2つのまま。",
-    "detours": [
-      "t4",
-      "t7"
-    ],
-    "detoursWhy": "要る道から分かれる行き止まりの道（寄り道）を、木でふさいで置く。木の先は曲がりながら3・4マス続き、端は分かれ目より出口に近いので、出口へ続くように見え、先までたどって比べないと見分けられない（本家 Let's Go の2択のツタの分かれ道を、この仕掛けに合わせて行き止まりにした物）。分かれ道の床は、迷わせる役のある床として残す（役の無い床の決まりは、分かれ道の中だけ外す）。この仕掛けは切ると床が増えるだけで、どの手も歩いて戻れるので、切ると必ずクリアできなくなる木（罠）は作れない。難しさの物差しは同じ寄り道を要る木を切るたびに数え直す（選ぶ所5・点14.1）。1回だけ数えると点9.3（段4）。寄り道を外すと段4（点7.3）。"
-  }
-],parse,
-    initial:l=>({px:l.start.x,py:l.start.y,cut:0}),step,key:s=>[s.px,s.py,s.cut].join(','),
-    isGoal:(l,s)=>s.px===l.goal.x&&s.py===l.goal.y,
-    instances:l=>l.trees.map((t,i)=>({id:'t'+i,label:'木 '+(i+1)})),tests,
-    invariant(l,s) {
-      if(!floor(l,s.px,s.py)) return '壁の中に入っています';
-      if(l.trees.some((t,i)=>t.x===s.px&&t.y===s.py&&!(s.cut&(1<<i)))) return '切っていない木に重なっています';
-      if(!Number.isInteger(s.cut)||s.cut<0||s.cut>=(1<<l.trees.length)) return '木の状態が不正です';
-      return null;
-    },
-    checks:{
-      // 行き止まりの道（木の無い、どこへも通じない床）は壁にした。寄り道の木を置かないステージ1・2は1本道なので、遊べる形は最短手数の3倍に届かない
-      minStatesRatio:1.5,minStatesRatioWhy:'切れる木は、切ると道が1つ開くだけの仕掛けで、寄り道の木（切ると行き止まりの分かれ道に入れる木）を置かないステージは1本道になる。どこへも通じない床は壁にしたので、遊べる形は、切った木の数ごとに「そこまでに立てる床」を足し合わせた数だけになり（木を1本切るたびに、立てる床が足し算で増える）、最短手数の3倍に届かない。寄り道の木を置かないのは、木の使い方を覚えるステージ1・2（2026-12-15 の作り直しで、ステージ1 17÷9手≒1.9、2 46÷17手≒2.7。寄り道の木を置いたステージ3〜5は 130÷25手＝5.2、333÷29手≒11.5、491÷33手≒14.9 で3倍を超える。同じ日の見直しで寄り道を曲がった分かれ道にした後の数）。だから1.5倍以上にする（前からの値のまま）。',
-      custom(l,T) {
-      l.trees.forEach(t=>T.assert(neighbors(t.x,t.y).filter(p=>floor(l,p.x,p.y)).length>=2,'木を切っても道がつながりません'));
-      // メモの置き方：1本で幅1マスの通路をふさぐ（通れる隣は2マスだけ）。木の数は2〜10本
-      //   2026-12-15 寄り道を足して広げた：前は「木2〜4本・通れる隣は向かい合う2マスだけ」。木4本までだと要る木が足りず段2で止まり（ステージ5は
-      //   要る木8本と寄り道の木2本で10本）、切り株の上で曲がって次の木を切る形（曲がり角に2本続く木）も作れないため。
-      //   曲がり角の木も1本で幅1マスの通路をふさぐので、メモの置き方のまま。寄り道の木（切ると、曲がりながら3マス以上続く行き止まりの分かれ道に入れる木）も同じ置き方
-      //   2026-12-15 見直し：寄り道の先は前は1マスで、ひと目で行き止まりと分かったので、曲がって出口へ向かって見える3マス以上の分かれ道にした
-      T.assert(l.trees.length>=2&&l.trees.length<=10,'切る木は2〜10本にします');
-      l.trees.forEach(t=>T.assert(neighbors(t.x,t.y).filter(p=>floor(l,p.x,p.y)).length===2,'木は幅1マスの通路に置きます（通れる隣は2マスだけ）'));
-      return [];
-    }},
-    draw(R,l,s,anim) {
-      ground(R,l);
-      // 切っていない木は細い幹の木（幹に斧の切れ込み）、切った所は低い切り株。切った手の間は、木が横へたおれて消える
-      l.trees.forEach((p,i)=>{
-        const cut=!!(s.cut&(1<<i));R.tree(p.x,p.y,cut);
-        if(!cut||!anim||anim.from.cut&(1<<i)) return;
-        const c=R.ctx,t=R.tile,e=anim.e,side=R.facing==='W'?-1:1;
-        c.save();c.globalAlpha=1-anim.t;c.translate((p.x+.5)*t,(p.y+.85)*t);c.rotate(side*e*1.2);c.translate(-(p.x+.5)*t,-(p.y+.85)*t);
-        R.tree(p.x,p.y,false);c.restore();
-      });
-      player(R);
-    }};
-  K.register(mod);
-})(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
+})(typeof window!=='undefined'?window.Karakuri:require('../core/parts.js'));
 
 (function(K) {
   'use strict';
@@ -1490,38 +979,11 @@ const point=(x,y)=>x+','+y;
     T.deepEqual(mod.initial(L).glow,[0,0],'やり直しで表示を戻す');
     purity(T,L,a.state,'E');
   }
-const point=(x,y)=>x+','+y;
-  const equal=(a,b)=>a.x===b.x&&a.y===b.y;
-  const floor=(l,x,y)=>!!l.floors[y]?.[x];
-  const neighbors=(x,y)=>K.ORDER.map(d=>({x:x+K.DIRS[d][0],y:y+K.DIRS[d][1]}));
-  function base(def) {
-    const l={...K.parseMap(def.map),map:def.map,def};
-    if(l.marks.S?.length!==1||l.marks.G?.length!==1) throw Error('入口と出口は1つずつ必要です');
-    return l;
-  }
-  function distances(l,blocked=new Set(),target=l.goal) {
-    const out=new Map(),q=[target];out.set(point(target.x,target.y),0);
-    for(let i=0;i<q.length;i++) for(const p of neighbors(q[i].x,q[i].y)) {
-      const k=point(p.x,p.y);
-      if(floor(l,p.x,p.y)&&!blocked.has(k)&&!out.has(k)) {out.set(k,out.get(point(q[i].x,q[i].y))+1);q.push(p);}
-    }
-    return out;
-  }
-  function purity(T,l,s,d) {
-    const old=JSON.stringify(s),level=JSON.stringify(l);
-    step(l,s,d);T.strictEqual(JSON.stringify(s),old,'元の状態を変えない');
-    T.strictEqual(JSON.stringify(l),level,'地図を変えない');
-    T.strictEqual(step(l,s,'?'),null,'未知の入力を受け付けない');
-  }
-  function ground(R,l) {
-    for(let y=0;y<l.h;y++) for(let x=0;x<l.w;x++)
-      if(l.walls[y][x]) R.wall(x,y);else if(l.floors[y][x]) R.floor(x,y);
-    R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);
-  }
-  function player(R) {R.player(R.px,R.py,R.facing,R.now);}
+  // 動き（step）・描き方・地図の読み方は、ほかの仕掛けと混ぜて置けるように、共通の土台 core/parts.js にある。ここには、このジムだけの置き方の決まり・試験・ステージを書く
+  const P=K.parts,{point,equal,floor,neighbors,distances,purity,step}=P;
 
   function parse(def) {
-    const l=base(def);l.hidden=l.marks.X||[];l.solid=new Set(l.hidden.map(p=>point(p.x,p.y)));
+    const l=P.parse(def);
     // 壁のまとまりを求める。曲がり道を選ぶ時は、その連続した壁全体を評価する。
     l.groups=[];const todo=new Set(l.solid);
     for(const p of l.hidden) if(todo.has(point(p.x,p.y))) {
@@ -1530,19 +992,6 @@ const point=(x,y)=>x+','+y;
       l.groups.push(group.map(q=>l.hidden.findIndex(p=>equal(p,q))));
     }
     return l;
-  }
-  function step(l,s,d,ctx={blocked:new Set()}) {
-    if(!K.DIRS[d]||mod.isGoal(l,s)) return null;
-    const [dx,dy]=K.DIRS[d],x=s.px+dx,y=s.py+dy;
-    const glow=s.glow.map(n=>Math.max(0,n-1)),i=l.hidden.findIndex(p=>p.x===x&&p.y===y);
-    // 使った＝見えない壁にぶつかった手だけ（止められて、壁が見えるようになる）。壁のとなりを歩くだけの手は数えない（決めたこと7）。
-    // 外した壁（blocked）は、その場所が普通の床になる（障害を1つずつ外すと近道が開くかの確かめに使う）
-    if(i>=0&&!ctx.blocked?.has('h'+i)) {
-      glow[i]=3;
-      return {state:{...s,glow},used:['h'+i],msg:'壁があるよ。3回動かす間、見えるよ。'};
-    }
-    if(!floor(l,x,y)) return {state:{...s,glow},used:[]};
-    return {state:{px:x,py:y,glow},used:[]};
   }
   // 障害（見えない壁）が道を変えていない所を、続けて歩く手数（最短の道の上で最長）。
   // その場所で「壁がある時に最短になる向き」と「壁が無い時に最短になる向き」が同じなら、壁に関係しない歩きと数える
@@ -1704,14 +1153,7 @@ const point=(x,y)=>x+','+y;
     ]
   }
 ],parse,
-    initial:l=>({px:l.start.x,py:l.start.y,glow:l.hidden.map(()=>0)}),step,key:s=>[s.px,s.py,s.glow.join('')].join(','),
-    isGoal:(l,s)=>s.px===l.goal.x&&s.py===l.goal.y,
-    instances:l=>l.hidden.map((p,i)=>({id:'h'+i,label:'見えない壁 '+(i+1)})),tests,
-    invariant(l,s) {
-      if(!floor(l,s.px,s.py)||l.solid.has(point(s.px,s.py))) return '壁に入っています';
-      if(s.glow.length!==l.hidden.length||s.glow.some(n=>!Number.isInteger(n)||n<0||n>3)) return '壁の表示が不正です';
-      return null;
-    },
+    initial:P.initial,step,key:P.key,isGoal:P.isGoal,instances:P.instances,invariant:P.invariant,motion:P.motion,draw:P.draw,tests,
     checks:{
       // 見えない壁は、ぶつかって覚えるだけの物（探知や表示で先に分かることは無い）。知っている人は一度もぶつからずに着くので、障害にする（決めたこと7）。
       // 土台が「壁を1マスずつ外すと最短手数が短くなる」を確かめる（ステージごとの obstacles に壁を並べる）
@@ -1729,16 +1171,9 @@ const point=(x,y)=>x+','+y;
         const run=freeRun(l,(x,y)=>floor(l,x,y));
         T.assert(run<=3,'見えない壁に関係なく続けて '+run+' 手歩きます');
         return [];
-      }},
-    draw(R,l,s,anim) {
-      ground(R,l);
-      // 見えない壁は、見えていない間は床と同じ。ぶつかると、すき通った光の壁が見え、1手ごとにうすくなって消える（あと何回見えるかは濃さで分かる）
-      const show=n=>n?.25+.25*n:0,f=anim?.from,k=anim?anim.e:1;
-      l.hidden.forEach((p,i)=>{const now=show(s.glow[i]),was=f?show(f.glow[i]):now;R.glassWall(p.x,p.y,was+(now-was)*k,R.now);});
-      player(R);
-    }};
+      }}};
   K.register(mod);
-})(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
+})(typeof window!=='undefined'?window.Karakuri:require('../core/parts.js'));
 
 (function(K) {
   'use strict';
@@ -1775,50 +1210,11 @@ const point=(x,y)=>x+','+y;
     T.throws(()=>mod.parse({map:['##########','#S.a#a.1.#','#...#.1..#','#####..G.#','##########']}),/1枚/,'同じ数字は1枚だけ');
     purity(T,R,{px:6,py:1},'E');
   }
-const point=(x,y)=>x+','+y;
-  const equal=(a,b)=>a.x===b.x&&a.y===b.y;
-  const floor=(l,x,y)=>!!l.floors[y]?.[x];
-  const neighbors=(x,y)=>K.ORDER.map(d=>({x:x+K.DIRS[d][0],y:y+K.DIRS[d][1]}));
-  function base(def) {
-    const l={...K.parseMap(def.map),map:def.map,def};
-    if(l.marks.S?.length!==1||l.marks.G?.length!==1) throw Error('入口と出口は1つずつ必要です');
-    return l;
-  }
-  function distances(l,blocked=new Set(),target=l.goal) {
-    const out=new Map(),q=[target];out.set(point(target.x,target.y),0);
-    for(let i=0;i<q.length;i++) for(const p of neighbors(q[i].x,q[i].y)) {
-      const k=point(p.x,p.y);
-      if(floor(l,p.x,p.y)&&!blocked.has(k)&&!out.has(k)) {out.set(k,out.get(point(q[i].x,q[i].y))+1);q.push(p);}
-    }
-    return out;
-  }
-  function purity(T,l,s,d) {
-    const old=JSON.stringify(s),level=JSON.stringify(l);
-    step(l,s,d);T.strictEqual(JSON.stringify(s),old,'元の状態を変えない');
-    T.strictEqual(JSON.stringify(l),level,'地図を変えない');
-    T.strictEqual(step(l,s,'?'),null,'未知の入力を受け付けない');
-  }
-  function ground(R,l) {
-    for(let y=0;y<l.h;y++) for(let x=0;x<l.w;x++)
-      if(l.walls[y][x]) R.wall(x,y);else if(l.floors[y][x]) R.floor(x,y);
-    R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);
-  }
-  function player(R) {R.player(R.px,R.py,R.facing,R.now);}
+  // 動き（step）・描き方・地図の読み方は、ほかの仕掛けと混ぜて置けるように、共通の土台 core/parts.js にある。ここには、このジムだけの置き方の決まり・試験・ステージを書く
+  const P=K.parts,{point,equal,floor,neighbors,distances,purity,step}=P;
 
   function parse(def) {
-    const l=base(def);
-    const letters=Object.keys(l.marks).filter(c=>/^[a-z]$/.test(c)).sort();
-    l.pairs=letters.map(c=>{
-      if(l.marks[c].length!==2) throw Error('ワープ床は1組2枚にしてください');
-      return l.marks[c].map(p=>({...p}));
-    });
-    // 入口へ戻す床（2026-12-16 本人「一番難しいステージは一個間違えると最初に戻ってしまう。ワープだったら一個行ったら最初の入り口に戻ったり」）：
-    //   地図の数字 1〜9（1枚ずつ別の数字）。乗ると入口 S へ移る片道の床。見た目は組の床と同じ形で、色は組と重ならない色
-    const digits=Object.keys(l.marks).filter(c=>/^[1-9]$/.test(c)).sort();
-    l.resets=digits.map(c=>{
-      if(l.marks[c].length!==1) throw Error('入口へ戻す床は、1つの数字に1枚にしてください');
-      return {...l.marks[c][0]};
-    });
+    const l=P.parse(def);
     const pads=[...l.pairs.flat(),...l.resets];
     pads.forEach(p=>{
       if(!floor(l,p.x,p.y)||equal(p,l.start)||equal(p,l.goal)||!neighbors(p.x,p.y).some(q=>floor(l,q.x,q.y)&&!pads.some(a=>equal(a,q)))) throw Error('床から普通の床へ降りられません');
@@ -1829,42 +1225,12 @@ const point=(x,y)=>x+','+y;
     // 入口から歩いて行ける所（入口の隣も）に置くと、戻されても歩いて戻るのと同じなので置かない
     const home=distances(l,new Set(),l.start);
     if(l.resets.some(p=>home.has(point(p.x,p.y)))) throw Error('入口へ戻す床は、入口と同じ部屋（入口の隣も）に置かないでください');
-    // 色（core/ui.html の HUES の番号。9色）：数字の床は、その数字の番目の色（1＝青…9＝もも）。組は、数字の床が使わない色を a から順に。
-    //   どの色が入口へ戻す床かは、ステージごとに数字で変える（乗る前に色で見分けられないように）
-    const free=[0,1,2,3,4,5,6,7,8].filter(i=>!digits.includes(String(i+1)));
-    if(l.pairs.length>free.length) throw Error('ワープの色は9つまでです（組と入口へ戻す床を合わせて）');
-    l.hues={pairs:l.pairs.map((_,i)=>free[i]),resets:digits.map(c=>+c-1)};
     return l;
-  }
-  function step(l,s,d,ctx={blocked:new Set()}) {
-    if(!K.DIRS[d]||mod.isGoal(l,s)) return null;
-    const [dx,dy]=K.DIRS[d],p={x:s.px+dx,y:s.py+dy};
-    if(!floor(l,p.x,p.y)) return null;
-    for(let i=0;i<l.pairs.length;i++) for(let j=0;j<2;j++) if(equal(p,l.pairs[i][j])&&!ctx.blocked?.has('p'+i)) {
-      const q=l.pairs[i][1-j];
-      return {state:{px:q.x,py:q.y},used:['p'+i],path:[p,q],msg:'別の部屋に着いたよ。床を覚えよう。'};
-    }
-    // 入口へ戻す床：入口へ移る。やり直し（reset）ではないので、手数・もどす履歴は続く。
-    //   言葉の「入口へ」は、難しさの物差し（難しさ/measure.cjs の FAIL_MSG）が「入口へ戻される失敗」と見分ける言葉
-    for(let j=0;j<l.resets.length;j++) if(equal(p,l.resets[j])&&!ctx.blocked?.has('r'+j)) {
-      const q={x:l.start.x,y:l.start.y};
-      return {state:{px:q.x,py:q.y},used:['r'+j],path:[p,q],msg:'入口へ戻されたよ。'};
-    }
-    return {state:{px:p.x,py:p.y},used:[]};
   }
   // 2026-12-16 本人が遊び比べて「寄り道あり」を選んだので、ステージは寄り道あり版の5つ（行かなくてよい部屋へのワープ＝土台の detours）。
   //   前の1本道の5つは、控え（控え/20261215-ワールド1を5段階に/ジム6を寄り道あり版にする前/w1-6.js）と git の記録 dd41bcd にある。
   //   作った道具：tools/w1-6b-five-*.cjs（メモ「W1-6 ワープ床の部屋」の節「2026-12-15 寄り道あり版の5つ」）
   const mod={id:'w1-6',world:1,stage:6,title:'ワープ床の部屋',kind:'本家どおり',memo:'W1-6 ワープ床の部屋',view:{mode:'follow'},
-    // ワープは、乗った床で消える → 画面が行き先へ流れる → 着いた床に現れる、の順にゆっくり見せる
-    //   （2026-12-16 本人「一瞬でパッと移っていて、どこからどこへ動いたか分からない」）。
-    //   歩いて乗る140ミリ秒・消える280ミリ秒・流れる（離れているほど長く300〜700ミリ秒）・現れる280ミリ秒。
-    //   入口へ戻す床（2026-12-16）も同じ（入口は遠いことが多いので、流れるのはたいてい700ミリ秒。1手で1.4秒）
-    motion(l,from,r) {
-      if(!r.used.length) return null;
-      const [a,b]=r.path,far=Math.abs(a.x-b.x)+Math.abs(a.y-b.y);
-      return {path:[{x:from.px,y:from.py},a,a,b,b],ms:[140,280,Math.min(700,Math.max(300,180+30*far)),280]};
-    },
     levels:[
   {
     "id": "s1",
@@ -1992,15 +1358,7 @@ const point=(x,y)=>x+','+y;
     "harder": "ワープを6回にし、入口へ戻される床を3つにした（まちがえると16手・27手・34手を歩き直す。いちばん奥の34手は最短40手の8割5分で、ほとんど最初から）。外れの道は、歩いて行く長い行き止まり（途中の部屋から折れ曲がって続く廊下・入口の部屋から続く廊下）と、通る部屋の中の行き止まりの分かれ道。"
   }
 ],parse,
-    initial:l=>({px:l.start.x,py:l.start.y}),step,key:s=>s.px+','+s.py,
-    isGoal:(l,s)=>s.px===l.goal.x&&s.py===l.goal.y,
-    instances:l=>[...l.pairs.map((p,i)=>({id:'p'+i,label:'ワープの組 '+(i+1)})),...l.resets.map((p,j)=>({id:'r'+j,label:'入口へ戻す床 '+(j+1)}))],tests,
-    invariant(l,s) {
-      if(!floor(l,s.px,s.py)) return '壁か地図の外にいます';
-      const all=[...l.pairs.flat(),...l.resets].map(p=>point(p.x,p.y));
-      if(new Set(all).size!==all.length) return '床が重なっています';
-      return null;
-    },
+    initial:P.initial,step,key:P.key,isGoal:P.isGoal,instances:P.instances,invariant:P.invariant,motion:P.motion,draw:P.draw,tests,
     // 2026-12-16 ステージを「広く・ゴールを遠く・長い外れの道」の5つに作り直した（道具 tools/w1-6-deep-*.cjs、メモ「W1-6 ワープ床の部屋」の節「2026-12-16 広く・遠く・長い外れの道の5つ」）。
     //   試験4（何もない所を続けて歩く手）の上限を3から6に上げ、代わりに custom の「歩く決まり」で本当の決まりを確かめる
     checks:{emptyRun:6,
@@ -2025,306 +1383,9 @@ const point=(x,y)=>x+','+y;
         leg(l.goal,walk);
       }
       return [];
-    }},
-    draw(R,l,s,anim) {
-      ground(R,l);
-      // ワープの床は光る輪の石の台。同じ色の2枚がつながる。移る手（motion の区切り）は、
-      //   1：乗った床の光の柱に包まれて消える　2：光の玉になって、画面ごと行き先へ流れる（来た床から光の線が伸びる）　3：着いた床の光の柱から現れる
-      //   入口へ戻す床（数字。2026-12-16）も同じ形の床で、色は組と重ならない色（parse の l.hues）。乗ると同じ順に、消える→入口へ流れる→入口に現れる
-      const on=!!(anim&&anim.result.used.length&&anim.t<1);
-      const [a,b]=on?anim.result.path:[],seg=on?anim.seg:0,u=anim?.u??1;
-      const lit=p=>!on?0:equal(p,a)?(seg===1?u:seg===2?1-u:0):equal(p,b)?(seg===2?u:seg===3?1-u:0):0;
-      l.pairs.forEach((pair,i)=>pair.forEach(p=>R.warp(p.x,p.y,l.hues.pairs[i],R.now,lit(p))));
-      l.resets.forEach((p,j)=>R.warp(p.x,p.y,l.hues.resets[j],R.now,lit(p)));
-      if(!seg) {player(R);return;}
-      const c=R.ctx,t=R.tile;
-      if(seg!==2) {c.save();c.globalAlpha=seg===1?1-u:u;R.player(seg===1?a.x:b.x,seg===1?a.y:b.y,R.facing,R.now);c.restore();return;}
-      const cx=(R.px+.5)*t,cy=(R.py+.5)*t;
-      c.save();c.strokeStyle='rgba(170,235,255,.35)';c.lineWidth=Math.max(2,t*.08);c.lineCap='round';
-      c.beginPath();c.moveTo((a.x+.5)*t,(a.y+.5)*t);c.lineTo(cx,cy);c.stroke();
-      const g=c.createRadialGradient(cx,cy,0,cx,cy,t*.42);
-      g.addColorStop(0,'rgba(255,255,255,.95)');g.addColorStop(.4,'rgba(170,235,255,.75)');g.addColorStop(1,'rgba(170,235,255,0)');
-      c.fillStyle=g;c.beginPath();c.arc(cx,cy,t*.42,0,Math.PI*2);c.fill();c.restore();
-    }};
+    }}};
   K.register(mod);
-})(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
-
-(function(K) {
-  'use strict';
-  function tests(T) {
-    const make=map=>mod.parse({map});
-    const L=make(['#########','#G......#','#Fgg.g..#','#....g..#','#S......#','#########']);
-    const s=mod.initial(L),a=step(L,s,'E');
-    T.assert(a.state.fire.includes('2,2')&&!a.state.fire.includes('3,2'),'1歩で1層だけ燃える');
-    T.assert(step(L,a.state,'E').state.fire.includes('3,2'),'2歩目で次の層');
-    const D=make(['#########','#G......#','#F......#','#.g.....#','#S......#','#########']);
-    T.deepEqual(step(D,mod.initial(D),'E').state.fire,['1,2'],'斜めへ燃えない');
-    const M=make(['#########','#G......#','#FgF....#','#.......#','#S......#','#########']);
-    const m=step(M,mod.initial(M),'E');
-    T.strictEqual(m.state.fire.filter(k=>k==='2,2').length,1,'二方向から届いても1回');
-    T.deepEqual(spread(M,[...mod.initial(M).fire].reverse()),spread(M,mod.initial(M).fire),'火元の順に依存しない');
-    const hit=step(L,{...s,px:2,py:3},'N');
-    T.deepEqual(hit.state,s,'着いた手に燃えたら初期化');
-    T.assert(hit.reset,'手数を含めてやり直す');
-    const escape=step(L,{...s,px:2,py:2},'S');
-    T.strictEqual(escape.state.py,3,'前の位置が燃えても安全なら継続');
-    T.assert(escape.state.fire.includes('2,2'),'歩いた跡は保護しない');
-    T.assert(a.state.fire.length>s.fire.length&&!a.state.fire.includes('2,4'),'石で歩いても延焼は進む');
-    T.strictEqual(step(L,s,'W'),null,'壁では火も歩数も進まない');
-    T.strictEqual(step(L,{...s,px:1,py:3},'N'),null,'既に燃えた床へ入れない');
-    const near={...s,px:2,py:1},goal=step(L,near,'W');
-    T.assert(mod.isGoal(L,goal.state)&&goal.state.fire.includes('2,2'),'延焼してから成功');
-    T.assert(!goal.state.fire.includes('1,1'),'出口は燃えない');
-    const trapped={...s,px:1,py:2};
-    for(const d of K.ORDER) T.strictEqual(step(L,{...trapped,fire:['1,1','2,2','1,3']},d),null,'閉じ込められても自動更新しない');
-    T.deepEqual(mod.initial(L),s,'やり直せば復帰');
-    T.assert(!step(M,mod.initial(M),'E',{blocked:new Set(['f0'])}).state.fire.includes('1,2'),'消した火元は燃えない床');
-    T.throws(()=>make(['#####','#SGZ#','#####']),/床/,'未対応の物を置かない');
-    const stone=make(['#######','#G....#','#Fg.g.#','#..g..#','#S....#','#######']);
-    T.assert(!spread(stone,spread(stone,['1,2'])).includes('3,3'),'石を飛び越えて燃えない');
-    purity(T,L,s,'E');
-  }
-  const point=(x,y)=>x+','+y;
-  const equal=(a,b)=>a.x===b.x&&a.y===b.y;
-  const floor=(l,x,y)=>!!l.floors[y]?.[x];
-  const neighbors=(x,y)=>K.ORDER.map(d=>({x:x+K.DIRS[d][0],y:y+K.DIRS[d][1]}));
-  function base(def) {
-    const l={...K.parseMap(def.map),map:def.map,def};
-    if(l.marks.S?.length!==1||l.marks.G?.length!==1) throw Error('入口と出口は1つずつ必要です');
-    return l;
-  }
-  function distances(l,blocked=new Set(),target=l.goal) {
-    const out=new Map(),q=[target];out.set(point(target.x,target.y),0);
-    for(let i=0;i<q.length;i++) for(const p of neighbors(q[i].x,q[i].y)) {
-      const k=point(p.x,p.y);
-      if(floor(l,p.x,p.y)&&!blocked.has(k)&&!out.has(k)) {out.set(k,out.get(point(q[i].x,q[i].y))+1);q.push(p);}
-    }
-    return out;
-  }
-  function purity(T,l,s,d) {
-    const old=JSON.stringify(s),level=JSON.stringify(l);
-    step(l,s,d);T.strictEqual(JSON.stringify(s),old,'元の状態を変えない');
-    T.strictEqual(JSON.stringify(l),level,'地図を変えない');
-    T.strictEqual(step(l,s,'?'),null,'未知の入力を受け付けない');
-  }
-  function ground(R,l) {
-    for(let y=0;y<l.h;y++) for(let x=0;x<l.w;x++)
-      if(l.walls[y][x]) R.wall(x,y);else if(l.floors[y][x]) R.floor(x,y);
-    R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);
-  }
-  function player(R) {R.player(R.px,R.py,R.facing,R.now);}
-
-  function parse(def) {
-    const l=base(def);
-    if(def.map.some(r=>/[^#.SFgG ]/.test(r))) throw Error('使えない床があります');
-    l.sources=l.marks.F||[];l.grass=l.marks.g||[];
-    l.fuel=new Set([...l.sources,...l.grass].map(p=>point(p.x,p.y)));
-    l.times=l.sources.map(root=>{
-      const times=new Map([[point(root.x,root.y),0]]),q=[root];
-      for(let i=0;i<q.length;i++) for(const p of neighbors(q[i].x,q[i].y)) {
-        const k=point(p.x,p.y);
-        if(l.fuel.has(k)&&!times.has(k)) {times.set(k,times.get(point(q[i].x,q[i].y))+1);q.push(p);}
-      }
-      return times;
-    });
-    return l;
-  }
-  function spread(l,fire,blocked=new Set()) {
-    const stone=new Set(l.sources.flatMap((p,i)=>blocked.has('f'+i)?[point(p.x,p.y)]:[]));
-    const out=new Set(fire.filter(k=>!stone.has(k)));
-    for(const k of [...out]) {
-      const [x,y]=k.split(',').map(Number);
-      for(const p of neighbors(x,y)) {const n=point(p.x,p.y);if(l.fuel.has(n)&&!stone.has(n)) out.add(n);}
-    }
-    return [...out].sort();
-  }
-  function step(l,s,d,ctx={blocked:new Set()}) {
-    if(!K.DIRS[d]||mod.isGoal(l,s)) return null;
-    const [dx,dy]=K.DIRS[d],x=s.px+dx,y=s.py+dy,k=point(x,y),blocked=ctx.blocked||new Set();
-    const stone=new Set(l.sources.flatMap((p,i)=>blocked.has('f'+i)?[point(p.x,p.y)]:[]));
-    const old=s.fire.filter(k=>!stone.has(k));
-    if(!floor(l,x,y)||old.includes(k)) return null;
-    const fire=spread(l,old,blocked);
-    // 使った＝火に追いつかれた手だけ（その草まで燃え広がる火元）。火をよけて歩く手・燃える前の草を通る手は数えない（決めたこと7）
-    if(fire.includes(k)) return {state:mod.initial(l),used:l.sources.flatMap((_,i)=>!blocked.has('f'+i)&&l.times[i].has(k)?['f'+i]:[]),reset:true,msg:'火が来た！ 入口からやり直そう。'};
-    return {state:{px:x,py:y,fire},used:[]};
-  }
-  // 障害（火）が道を変えていない所を、続けて歩く手数（最短の道の上で最長）。
-  // その場所で「火がある時に最短になる向き」と「火が無い時に最短になる向き」が同じなら、火に関係しない歩きと数える
-  function freeRun(l,clear) {
-    const s0=mod.initial(l),index=new Map([[mod.key(s0),0]]),states=[s0],back=[[]],goals=[];
-    for(let i=0;i<states.length;i++) {
-      const s=states[i];if(mod.isGoal(l,s)) {goals.push(i);continue;}
-      for(const d of K.ORDER) {
-        const r=step(l,s,d);if(!r) continue;
-        const k=mod.key(r.state);let j=index.get(k);
-        if(j===undefined) {j=states.length;index.set(k,j);states.push(r.state);back.push([]);}
-        back[j].push(i);
-      }
-    }
-    const far=states.map(()=>Infinity),q=goals.slice();goals.forEach(g=>far[g]=0);
-    for(let i=0;i<q.length;i++) for(const p of back[q[i]]) if(far[p]===Infinity) {far[p]=far[q[i]]+1;q.push(p);}
-    const dist=s=>far[index.get(mod.key(s))];
-    const plain=new Map([[point(l.goal.x,l.goal.y),0]]),pq=[l.goal];
-    for(let i=0;i<pq.length;i++) for(const p of neighbors(pq[i].x,pq[i].y)) {
-      const k=point(p.x,p.y);if(clear(p.x,p.y)&&!plain.has(k)) {plain.set(k,plain.get(point(pq[i].x,pq[i].y))+1);pq.push(p);}
-    }
-    let s=s0,run=0,max=0;
-    for(const d of K.solve(mod,l).path) {
-      const withIt=K.ORDER.filter(e=>{const r=step(l,s,e);return r&&!r.reset&&dist(r.state)===dist(s)-1;}).join('');
-      const here=plain.get(point(s.px,s.py));
-      const without=K.ORDER.filter(e=>{const x=s.px+K.DIRS[e][0],y=s.py+K.DIRS[e][1];return clear(x,y)&&plain.get(point(x,y))===here-1;}).join('');
-      run=withIt===without?run+1:0;max=Math.max(max,run);
-      s=step(l,s,d).state;
-    }
-    return max;
-  }
-  const mod={id:'w1-7',world:1,stage:7,title:'燃え広がる火（仮）',kind:'オリジナル',memo:'W1-7 燃え広がる火',view:{mode:'follow',whole:true},
-    levels:[
-  {
-    "id": "s1",
-    "name": "ステージ1",
-    "map": [
-      "########",
-      "#...#F##",
-      "##SgggG#",
-      "##.....#",
-      "########"
-    ],
-    "hint": "1歩進むたびに、火はとなりの草へ1マス広がる。燃えている草は通れず、火に追いつかれると入口からやり直し。石の床は燃えない。",
-    "obstacles": [
-      "f0"
-    ]
-  },
-  {
-    "id": "s2",
-    "name": "ステージ2",
-    "map": [
-      "#########",
-      "###...###",
-      "###.#.gg#",
-      "#...#gg##",
-      "##Ggggg##",
-      "###F#S.##",
-      "#########"
-    ],
-    "hint": "1歩進むたびに、火はとなりの草へ1マス広がる。燃えている草は通れず、火に追いつかれると入口からやり直し。石の床は燃えない。燃える前の草なら、上を歩けるよ。",
-    "harder": "燃える前に草の上を通らないと出口へ行けない（草を歩かずに回れる道は無い）。",
-    "obstacles": [
-      "f0"
-    ]
-  },
-  {
-    "id": "s3",
-    "name": "ステージ3",
-    "map": [
-      "#########",
-      "###.#####",
-      "##g.##F##",
-      "#.gggggG#",
-      "#S#...#.#",
-      "#..##...#",
-      "#########"
-    ],
-    "hint": "1歩進むたびに、火はとなりの草へ1マス広がる。燃えている草は通れず、火に追いつかれると入口からやり直し。石の床は燃えない。どの草が何歩目に燃えるか、数えてから歩こう。",
-    "harder": "次の1歩で燃える草に、ぎりぎりで乗って抜ける手が要る（1歩でも遅れると間に合わない）。",
-    "obstacles": [
-      "f0"
-    ]
-  },
-  {
-    "id": "s4",
-    "name": "ステージ4",
-    "map": [
-      "#########",
-      "#...ggg##",
-      "#.#.g#gF#",
-      "#GF.g#.##",
-      "#.g#.#S.#",
-      "##g.gg.##",
-      "##ggg####",
-      "#########"
-    ],
-    "hint": "1歩進むたびに、火はとなりの草へ1マス広がる。燃えている草は通れず、火に追いつかれると入口からやり直し。石の床は燃えない。火元が2つあるよ。それぞれ何歩でどこまで来るか数えよう。",
-    "harder": "火元が2つになり、草を2か所に分けて通る（どちらを先に抜けるか、順番が大事）。ぎりぎりで抜ける手も要る。",
-    "obstacles": [
-      "f0",
-      "f1"
-    ]
-  },
-  {
-    "id": "s5",
-    "name": "ステージ5",
-    "map": [
-      "########",
-      "#..gg###",
-      "#Gg.g..#",
-      "#.F#gg.#",
-      "#.g.#g.#",
-      "#ggg.g.#",
-      "#gS#.g##",
-      "#Fgggg##",
-      "########"
-    ],
-    "hint": "1歩進むたびに、火はとなりの草へ1マス広がる。燃えている草は通れず、火に追いつかれると入口からやり直し。石の床は燃えない。火元が2つあるよ。どの草を、どの順番で通るか考えよう。",
-    "harder": "草を2か所に分けて通り、ぎりぎりで抜ける手が2回要る。そのあとも、すぐ後ろから火に追われながら回り込む（道のほとんどの所で、1歩まちがえると燃える）。",
-    "obstacles": [
-      "f0",
-      "f1"
-    ]
-  }
-],tests,parse,
-    initial:l=>({px:l.start.x,py:l.start.y,fire:l.sources.map(p=>point(p.x,p.y)).sort()}),step,
-    key:s=>[s.px,s.py,s.fire.join(';')].join('|'),isGoal:(l,s)=>s.px===l.goal.x&&s.py===l.goal.y,
-    instances:l=>l.sources.map((p,i)=>({id:'f'+i,label:'火元 '+(i+1)})),
-    invariant(l,s) {
-      if(!floor(l,s.px,s.py)||s.fire.includes(point(s.px,s.py))) return '自分が壁か火に重なっています';
-      if(new Set(s.fire).size!==s.fire.length||s.fire.some(k=>!l.fuel.has(k))) return '燃えない床に火があります';
-      return null;
-    },
-    checks:{
-      // 火は燃えた草をふさいで働き、全部を知っている人の最短の道では一度も追いつかれない。だから障害にする（決めたこと7）。
-      // 土台が「火元を1つずつ消すと最短手数が短くなる」を確かめる（ステージごとの obstacles に火元を並べる）
-      obstaclesWhy:'火は、燃え広がった草をふさいで道を変える物で、知っている人は一度も追いつかれずに着く。火元を1つずつ消すと近道が開くことで、意味のある所に置いたかを確かめる。',
-      emptyRun:13,emptyRunWhy:'最短の道は全部、火をよけて回る道（燃える前の草を先に抜ける・石の床で待つ）で、追いつかれる手が無いので「使った」手が無い。代わりに custom で「火が道を変えていない所を続けて歩くのは3手まで」を確かめる。',
-      custom(l,T) {
-        const normal=K.solve(mod,l),off=K.solve(mod,l,{blocked:new Set(l.sources.map((_,i)=>'f'+i))});
-        T.assert(off.found&&off.moves<normal.moves,'火なしの近道と道順を変える必要がありません');
-        // 火元は燃え広がって道を変える（火元のマスを燃えない壁にした時より、最短の道が長い）。広がらない火元は、ただの壁と同じなので置かない
-        l.sources.forEach((p,i)=>{
-          const map=l.map.map((row,y)=>y===p.y?row.slice(0,p.x)+'#'+row.slice(p.x+1):row),wall=K.solve(mod,mod.parse({...l.def,map}));
-          T.assert(normal.found&&wall.found&&wall.moves<normal.moves,'火元 '+(i+1)+' は燃え広がっても道を変えません（ただの壁と同じ）');
-        });
-        // 草はどれも、いつか燃える（どの火元ともつながっていない草は、ただの床と同じ飾りなので置かない）
-        const unburnt=l.grass.filter(p=>!l.times.some(t=>t.has(point(p.x,p.y))));
-        T.assert(!unburnt.length,'燃えない草があります: '+unburnt.map(p=>point(p.x,p.y)).join(' '));
-        // 試験4の代わり：火が道を変えていない所（火があっても無くても最短になる向きが同じ所）を続けて歩くのは3手まで
-        const run=freeRun(l,(x,y)=>floor(l,x,y));
-        T.assert(run<=3,'火に関係なく続けて '+run+' 手歩きます');
-        return [];
-      }},
-    draw(R,l,s,anim) {
-      ground(R,l);
-      const fire=new Set(s.fire),before=anim?new Set(anim.from.fire):fire,sources=new Set(l.sources.map(p=>point(p.x,p.y)));
-      // 燃え移った歩数（火元からの近さ）。いちばん新しい火の列からの差で、燃え始め・燃えている・燃えた跡を分ける
-      const timeOf=k=>Math.min(...l.times.map(t=>t.has(k)?t.get(k):Infinity));
-      const front=Math.max(0,...s.fire.map(timeOf).filter(Number.isFinite));
-      const done=spread(l,s.fire).length===s.fire.length;
-      // 火のとなりの草は、次の1歩で燃える（先がこげて煙が出る）
-      l.grass.forEach(p=>{const k=point(p.x,p.y);if(!fire.has(k)) R.grass(p.x,p.y,R.now,neighbors(p.x,p.y).some(q=>fire.has(point(q.x,q.y)))?1:0);});
-      s.fire.forEach(k=>{
-        const [x,y]=k.split(',').map(Number);
-        if(sources.has(k)) {R.fire(x,y,R.now,{source:true});return;}
-        const age=front-timeOf(k)+(done?1:0);
-        if(age>=2) {R.burnt(x,y,R.now,1);return;}
-        let size=age===0?.62:1;
-        if(anim&&!before.has(k)) size*=.25+.75*anim.e; // 燃え移った手は、小さな火から大きくなる
-        R.fire(x,y,R.now,{size});
-      });
-      player(R);
-    }};
-  K.register(mod);
-})(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
+})(typeof window!=='undefined'?window.Karakuri:require('../core/parts.js'));
 
 (function(K) {
   'use strict';
@@ -2368,76 +1429,16 @@ const point=(x,y)=>x+','+y;
     T.assert(mod.motion(Huge,mod.initial(Huge),step(Huge,mod.initial(Huge),'E')).ms.slice(2).every(v=>v===70),'とても長い運ばれでも1マス70ミリ秒より短くしない');
     purity(T,L,s,'E');
   }
-  const point=(x,y)=>x+','+y;
-  const equal=(a,b)=>a.x===b.x&&a.y===b.y;
-  const floor=(l,x,y)=>!!l.floors[y]?.[x];
-  const neighbors=(x,y)=>K.ORDER.map(d=>({x:x+K.DIRS[d][0],y:y+K.DIRS[d][1]}));
-  function base(def) {
-    const l={...K.parseMap(def.map),map:def.map,def};
-    if(l.marks.S?.length!==1||l.marks.G?.length!==1) throw Error('入口と出口は1つずつ必要です');
-    return l;
-  }
-  function distances(l,blocked=new Set(),target=l.goal) {
-    const out=new Map(),q=[target];out.set(point(target.x,target.y),0);
-    for(let i=0;i<q.length;i++) for(const p of neighbors(q[i].x,q[i].y)) {
-      const k=point(p.x,p.y);
-      if(floor(l,p.x,p.y)&&!blocked.has(k)&&!out.has(k)) {out.set(k,out.get(point(q[i].x,q[i].y))+1);q.push(p);}
-    }
-    return out;
-  }
-  function purity(T,l,s,d) {
-    const old=JSON.stringify(s),level=JSON.stringify(l);
-    step(l,s,d);T.strictEqual(JSON.stringify(s),old,'元の状態を変えない');
-    T.strictEqual(JSON.stringify(l),level,'地図を変えない');
-    T.strictEqual(step(l,s,'?'),null,'未知の入力を受け付けない');
-  }
-  function ground(R,l) {
-    for(let y=0;y<l.h;y++) for(let x=0;x<l.w;x++)
-      if(l.walls[y][x]) R.wall(x,y);else if(l.floors[y][x]) R.floor(x,y);
-    R.entrance(l.start.x,l.start.y);R.goal(l.goal.x,l.goal.y,R.now);
-  }
-  function player(R) {R.player(R.px,R.py,R.facing,R.now);}
+  // 動き（step）・描き方・地図の読み方は、ほかの仕掛けと混ぜて置けるように、共通の土台 core/parts.js にある。ここには、このジムだけの置き方の決まり・試験・ステージを書く
+  const P=K.parts,{point,equal,purity,step}=P;
 
-  const arrows={'>':'E','<':'W','^':'N','v':'S'};
   function parse(def) {
-    const l=base(def);
     if(def.map.some(r=>/[^#.SG<>^vo ]/.test(r))) throw Error('使えない床があります');
-    l.arrows=[];l.stops=l.marks.o||[];
-    for(let y=0;y<l.h;y++) for(let x=0;x<l.w;x++) if(arrows[def.map[y][x]]) l.arrows.push({x,y,dir:arrows[def.map[y][x]]});
-    return l;
-  }
-  function step(l,s,d,ctx={blocked:new Set()}) {
-    if(!K.DIRS[d]||s.invalid||mod.isGoal(l,s)) return null;
-    const blocked=ctx.blocked||new Set(),[dx,dy]=K.DIRS[d];let x=s.px+dx,y=s.py+dy;
-    if(!floor(l,x,y)) return null;
-    const path=[],used=new Set(),seen=new Set();let dir=null;
-    while(true) {
-      path.push({x,y});
-      const a=l.arrows.findIndex(p=>p.x===x&&p.y===y),b=l.stops.findIndex(p=>p.x===x&&p.y===y);
-      if(a>=0&&!blocked.has('a'+a)) {dir=l.arrows[a].dir;used.add('a'+a);}
-      if(!dir) break;
-      if(b>=0&&!blocked.has('s'+b)) {used.add('s'+b);break;}
-      const k=point(x,y)+','+dir;
-      if(seen.has(k)) return {state:{px:x,py:y,invalid:true},used:[...used],path,invalid:true,msg:'床のつながりを直す必要があります。'};
-      seen.add(k);
-      const [vx,vy]=K.DIRS[dir];if(!floor(l,x+vx,y+vy)) break;
-      x+=vx;y+=vy;
-    }
-    return {state:{px:x,py:y},used:[...used],path};
+    return P.parse(def);
   }
   const mod={id:'w1-8',world:1,stage:8,title:'矢印の床で運ばれる',kind:'本家どおり',memo:'W1-8 矢印の床で運ばれる',view:{mode:'follow'},
     // 運ばれている間の入力は捨て、十字ボタン・キーは1回押すと1手だけ
     input:{queue:'drop',repeat:false},
-    // 運ばれる動きは、1マスずつ目で追える速さにする（2026-12-16 本人「一瞬でパッと移っていて、どこからどこへ動いたか分からない」）。
-    //   歩いて乗る1マスはふつうの速さ（140ミリ秒）、運ばれ始めは少しためて（240ミリ秒）、あとは1マス170ミリ秒（歩く速さ140ミリ秒より少し遅くして、運ばれていると分かるように）
-    //   運ばれる部分（ためた1マスを含む）が7マスを越える時（入口まで運ばれて戻される長い運ばれ。2026-12-16 本人「一個違う道を行ったら一番最初のところに滑っていって」）は、
-    //   見ている時間が長くなりすぎないよう、運ばれる部分の合計がおよそ1.6秒になるまで1マスを短くする（170ミリ秒より長くはせず、70ミリ秒より短くはしない）
-    motion(l,from,r) {
-      if(!r.path||r.path.length<2) return null;
-      const path=[{x:from.px,y:from.py},...r.path],carried=path.length-2;
-      const each=carried>7?Math.round(Math.min(170,Math.max(70,(1600-240)/(carried-1)))):170;
-      return {path,ms:path.slice(1).map((_,i)=>i===0?140:i===1?240:each)};
-    },
     levels:[
   {
     "id": "s1",
@@ -2662,14 +1663,7 @@ const point=(x,y)=>x+','+y;
     "detoursWhy": "最短の道で使わない矢印・止まる床（寄り道）。矢印はどれも役がある（2026-12-16 本人「意味ないようなところにあるのをやめてほしい」。数え方は tools/w1-8-arrows-lib.cjs）。寄り道の矢印は、正解の道の分かれ道で目の前にある、まちがいの選択肢の矢印（乗ると入口まで運ばれて戻されるか、運ばれた先の外れの道がしばらく続いて行き止まりになる。2026-12-16 本人「片方しかゴールにつながってなくて、もう一つを選んだら、結構進んだ先で行き止まり」）と、別の最短の道で乗る矢印。外れの道からは、歩いて戻るか別の矢印に乗って戻れるので、どれに乗ってもクリアできる（乗ると出口へ行けなくなる罠は置かない。戻すボタンは要らない）。このステージの寄り道：まちがいの選択肢の矢印 10（入口へ戻される 9・外れの道へ入る 1）、別の最短の道で乗る矢印 0、普通の床にすると最短手数・外れの道の長さや本数・戻される分かれ道などが変わる矢印 5（tools/w1-8-wide-check.cjs --list）。このステージの外れの道：長さと入れる深さが4以上の物が 3 本、いちばん長い物は 13（外れの方へ進める手数。物差し tools/branch-depth.cjs）。入口へ戻される床（本人が2026-12-16に頼んだ）：分かれ道のまちがった方の矢印に乗ると、矢印のつながりで入口まで運ばれて止まる。入口から歩き直せばクリアできるので罠ではなく、寄り道に入れる。このステージの入口へ戻される矢印：a39（失う手数 29）・a32（失う手数 19）・a41（失う手数 12）・a34（失う手数 5）・a21（失う手数 3）（tools/w1-8-reset-count.cjs）。"
   }
 ],tests,parse,
-    initial:l=>({px:l.start.x,py:l.start.y}),step,key:s=>[s.px,s.py,!!s.invalid].join(','),
-    isGoal:(l,s)=>!s.invalid&&s.px===l.goal.x&&s.py===l.goal.y,
-    instances:l=>[...l.arrows.map((p,i)=>({id:'a'+i,label:'矢印 '+(i+1)})),...l.stops.map((p,i)=>({id:'s'+i,label:'止まる床 '+(i+1)}))],
-    invariant(l,s) {
-      if(s.invalid) return '自動移動が同じ位置と向きを回り続けます';
-      if(!floor(l,s.px,s.py)) return '壁か地図の外にいます';
-      return null;
-    },
+    initial:P.initial,step,key:P.key,isGoal:P.isGoal,instances:P.instances,invariant:P.invariant,motion:P.motion,draw:P.draw,
     checks:{c1:'skip',c1Why:'矢印は歩ける道の進み方を変える。全無効化で移動先の制限が変わることを調べる。',
       c2:'skip',c2Why:'床を無効にしても歩ける。各床が停止位置か進路を実際に変えることを調べる。',
       custom(l,T) {
@@ -2695,25 +1689,101 @@ const point=(x,y)=>x+','+y;
           }
         }
         return [];
-      }},
-    draw(R,l,s,anim) {
-      ground(R,l);
-      // 矢印の床は金属の板に黄色い矢じり（光が進む向きに流れる）。止まる床は赤い縁の黒い板。ヒントが「止」の床と呼ぶので、床に塗った字を残す
-      l.arrows.forEach(p=>R.arrowFloor(p.x,p.y,p.dir,R.now));
-      l.stops.forEach(p=>R.stopFloor(p.x,p.y,'止'));
-      // 運ばれている間は、通ったマスに小さな光の点を残す（どこから運ばれてきたかが分かるように。着いたら消える）
-      if(anim&&anim.path.length>2&&anim.t<1) {
-        const c=R.ctx,t=R.tile;
-        for(let k=1;k<=anim.seg;k++) {
-          const p=anim.path[k];
-          c.fillStyle='rgba(255,226,120,'+(.25+.35*k/(anim.seg+1))+')';
-          c.beginPath();c.arc((p.x+.5)*t,(p.y+.5)*t,t*.11,0,Math.PI*2);c.fill();
-        }
-      }
-      player(R);
-    }};
+      }}};
   K.register(mod);
-})(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
+})(typeof window!=='undefined'?window.Karakuri:require('../core/parts.js'));
+
+// 4つの仕掛け（鏡写しに動く相棒・見えない壁・ワープの床・矢印の床）を混ぜたステージ（2026-12-31）。
+//   動き・混ぜた時の決まり・描き方は、全部 core/parts.js。ここはステージの地図と、置ける形かどうかの確かめだけ。
+//   ジムではないので番号は9にし、画面には label の名前を出す（core/core.js の register）。
+//   地図は tools/w1-9-design.cjs で探した。混ざった動き（下の MUST）は、どの解き方でも必ず要る（その動きを禁止すると解けない）。
+(function (K) {
+  'use strict';
+  const P=K.parts;
+  // ステージごとの、どの解き方でも必ず要る混ざった動き（名前は P.events と同じ）
+  const MUST={
+    s1:['自分：運ばれて見えない壁で止まる','自分：運ばれてワープ'],
+    s2:['自分：運ばれてワープ','相棒：運ばれる','相棒：ワープ'],
+    s3:['自分：運ばれてワープ','相棒：運ばれて見えない壁で止まる','相棒：ワープ','相棒だけ動かない'],
+  };
+  function parse(def) {
+    const l=P.parse(def),why=P.problems(l);
+    if(why.length) throw Error(why.join(' '));
+    return l;
+  }
+  const mod={id:'w1-9',world:1,stage:9,label:'試し',title:'仕掛けを混ぜたステージ',kind:'オリジナル',memo:'まぜた時の決まり',view:P.view,
+    // 運ばれている間の入力は捨て、十字ボタン・キーは1回押すと1手だけ（ジム8と同じ）
+    input:{queue:'drop',repeat:false},
+    // 戻される床は、3つとも数字の5（だいだい）。前のステージの普通のワープと同じ色にすると、同じ物に見えてしまう
+    levels:[
+      {id:'s1',name:'ステージ1',obstacles:['h0'],detours:['r0','a1','a2'],
+        hint:'見えない壁・ワープの床・矢印の床が一緒に出てくるよ。ワープの床に乗ると、同じ色の床へ移る。矢印に乗ると壁の手前まで運ばれ、見えない壁でも手前で止まる。運ばれた先がワープの床なら、そこでワープする。',
+        map:[
+          '###########',
+          '#.S...v..b#',
+          '#..###....#',
+          '#.X###X^###',
+          '##.###.b..#',
+          '##.G#...#5#',
+          '#a..##.####',
+          '#.#<##>a.##',
+          '###########']},
+      {id:'s2',name:'ステージ2',detours:['a2','a4'],
+        hint:'右の部屋の青い子が相棒。左右は反対、上下は同じに1歩動く。相棒だけ壁に当たると、自分だけ進む。自分が運ばれたりワープしたりした分は、まねしない。相棒も矢印とワープの床に乗れば動く。2人を同時に出口の階段に乗せよう。',
+        harder:'相棒が加わり、2人の位置を合わせる。最短 15→16 手。自分だけが運ばれる手と、相棒だけが運ばれる手で、2人のずれを作る。',
+        map:[
+          '#############',
+          '#.S######.#A#',
+          '##..>a###...#',
+          '#.a..##b##..#',
+          '##.#.##>.#.##',
+          '##..###..#b##',
+          '##G..>#v..<##',
+          '####..#.H...#',
+          '#############']},
+      {id:'s3',name:'ステージ3',obstacles:['h1'],detours:['a1','a4'],
+        hint:'仕掛けが全部出てくるよ。1枚しか無い色の丸い床は、乗った子だけを始めの場所（赤い敷物）に戻す。相棒をわざと戻して、2人の位置を合わせよう。見えない壁は、ぶつかると3回動かす間だけ見える。2人を同時に出口の階段に乗せよう。',
+        harder:'見えない壁と、始めの場所に戻される床が加わり、4つの仕掛けが全部要る。最短 16→24 手。',
+        map:[
+          '#############',
+          '####S.#b.A.##',
+          '##G..##.....#',
+          '#....#####X5#',
+          '#.X##a##.H..#',
+          '#....^###>^##',
+          '##a#.#####^.#',
+          '###..#####..#',
+          '###^######.b#',
+          '#############']}
+    ],
+    parse,initial:P.initial,step:P.step,key:P.key,isGoal:P.isGoal,instances:P.instances,invariant:P.invariant,motion:P.motion,draw:P.draw,
+    tests(T) {
+      // 混ぜた時の決まりの試験は core/parts-tests.cjs。ここは、置けない形のステージを開かないことだけ
+      T.throws(()=>parse({map:['#########','#S.G.H.A#','#########']}),/つながっています/);
+      T.throws(()=>parse({map:['######','#S>v.#','#.^<G#','######']}),/輪になって/);
+      T.deepEqual(mod.levels.map(d=>P.view(parse(d)).mode),['follow','fit','fit']);
+      mod.levels.forEach(d=>{const l=parse(d);K.ORDER.forEach(k=>P.purity(T,l,P.initial(l),k));});
+    },
+    checks:{
+      c2:'skip',c2Why:'矢印の床は、働かなくしても歩ける床のまま残るので、1枚外しただけでは解けることがある。代わりに custom で「正解で使う部品は、1つ外すと、解けなくなるか最短手数が変わる（短くなる物＝通り道をじゃまする物も入る）」を確かめる。混ざった動きが必ず要ることは、MUST で別に確かめる。',
+      obstaclesWhy:'見えない壁のうち、近道をふさぐ物。正解の道では触れない。',
+      detoursWhy:'行かなくてもよい矢印の床と、乗ると始めの場所へ戻される床。どれをためすかを選ばせる。',
+      custom(l,T) {
+        const base=K.solve(mod,l),skip=new Set([...(l.def.obstacles||[]),...(l.def.detours||[])]);
+        for(const {id} of P.instances(l)) if(!skip.has(id)) {
+          const r=K.solve(mod,l,{blocked:new Set([id])});
+          T.assert(!r.found||r.moves!==base.moves,'外しても最短手数が変わらない部品: '+id);
+        }
+        for(const name of MUST[l.def.id]||[]) {
+          const without={...mod,step(a,s,d,c) {const r=P.step(a,s,d,c);return r&&P.events(a,r).includes(name)?null:r;}};
+          T.assert(!K.solve(without,l).found,'「'+name+'」が無くても解けます');
+        }
+        const all=K.solve(mod,l,{full:true});
+        T.assert(all.deadEnds===0,'出口へ行けなくなる形があります: '+all.deadEnds);
+        return [];
+      }}};
+  K.register(mod);
+})(typeof window!=='undefined'?window.Karakuri:require('../core/parts.js'));
 
 (function(K) {
   'use strict';
@@ -10429,7 +9499,7 @@ const mod={id:'w8-8',world:8,stage:8,title:'天気で変わる道',kind:'オリ�
   };K.register(mod);
 })(typeof window!=='undefined'?window.Karakuri:require('../core/core.js'));
 </script>
-<script>window.KARAKURI_STAGES={"w1-1/s1":{"grade":1,"par":6},"w1-1/s2":{"grade":2,"par":10},"w1-1/s3":{"grade":3,"par":11},"w1-1/s4":{"grade":4,"par":12},"w1-1/s5":{"grade":5,"par":16},"w1-2/s1":{"grade":2,"par":8},"w1-2/s2":{"grade":4,"par":12},"w1-2/s3":{"grade":4,"par":18},"w1-2/s4":{"grade":4,"par":21},"w1-2/s5":{"grade":5,"par":31},"w1-3/s1":{"grade":1,"par":8},"w1-3/s2":{"grade":2,"par":10},"w1-3/s3":{"grade":3,"par":11},"w1-3/s4":{"grade":4,"par":12},"w1-3/s5":{"grade":5,"par":13},"w1-4/s1":{"grade":1,"par":9},"w1-4/s2":{"grade":2,"par":17},"w1-4/s3":{"grade":3,"par":25},"w1-4/s4":{"grade":4,"par":29},"w1-4/s5":{"grade":5,"par":33},"w1-5/s1":{"grade":1,"par":10},"w1-5/s2":{"grade":2,"par":16},"w1-5/s3":{"grade":3,"par":20},"w1-5/s4":{"grade":4,"par":26},"w1-5/s5":{"grade":5,"par":36},"w1-6/s1":{"grade":2,"par":9},"w1-6/s2":{"grade":4,"par":16},"w1-6/s3":{"grade":4,"par":21},"w1-6/s4":{"grade":4,"par":29},"w1-6/s5":{"grade":5,"par":40},"w1-7/s1":{"grade":1,"par":6},"w1-7/s2":{"grade":2,"par":10},"w1-7/s3":{"grade":3,"par":11},"w1-7/s4":{"grade":4,"par":12},"w1-7/s5":{"grade":5,"par":13},"w1-8/s1":{"grade":2,"par":9},"w1-8/s2":{"grade":3,"par":14},"w1-8/s3":{"grade":4,"par":20},"w1-8/s4":{"grade":5,"par":26},"w1-8/s5":{"grade":5,"par":30},"w2-1/basic":{"grade":2,"par":6},"w2-1/hard":{"grade":3,"par":15},"w2-2/basic":{"grade":2,"par":8},"w2-2/hard":{"grade":5,"par":10},"w2-3/basic":{"grade":1,"par":8},"w2-3/hard":{"grade":1,"par":18},"w2-4/basic":{"grade":3,"par":8},"w2-4/hard":{"grade":4,"par":15},"w2-5/basic":{"grade":1,"par":6},"w2-5/hard":{"grade":3,"par":10},"w2-6/basic":{"grade":3,"par":9},"w2-6/hard":{"grade":5,"par":19},"w2-7/basic":{"grade":4,"par":12},"w2-7/hard":{"grade":5,"par":22},"w2-8/basic":{"grade":2,"par":6},"w2-8/hard":{"grade":4,"par":13},"w3-1/basic":{"grade":1,"par":6},"w3-1/hard":{"grade":1,"par":10},"w3-2/basic":{"grade":1,"par":6},"w3-2/hard":{"grade":1,"par":10},"w3-3/basic":{"grade":1,"par":10},"w3-3/hard":{"grade":1,"par":12},"w3-4/basic":{"grade":1,"par":6},"w3-4/hard":{"grade":3,"par":14},"w3-5/basic":{"grade":2,"par":6},"w3-5/hard":{"grade":3,"par":14},"w3-6/basic":{"grade":4,"par":10},"w3-6/hard":{"grade":5,"par":24},"w3-7/basic":{"grade":1,"par":9},"w3-7/hard":{"grade":3,"par":15},"w3-8/basic":{"grade":5,"par":7},"w3-8/hard":{"grade":5,"par":19},"w4-1/basic":{"grade":2,"par":10},"w4-1/hard":{"grade":3,"par":19},"w4-2/basic":{"grade":2,"par":19},"w4-2/hard":{"grade":2,"par":25},"w4-3/basic":{"grade":1,"par":8},"w4-3/hard":{"grade":4,"par":15},"w4-4/basic":{"grade":2,"par":15},"w4-4/hard":{"grade":2,"par":20},"w4-5/basic":{"grade":1,"par":8},"w4-5/hard":{"grade":3,"par":15},"w4-6/basic":{"grade":1,"par":6},"w4-6/hard":{"grade":2,"par":10},"w4-7/basic":{"grade":2,"par":6},"w4-7/hard":{"grade":3,"par":10},"w4-8/basic":{"grade":2,"par":11},"w4-8/hard":{"grade":4,"par":16},"w5-1/basic":{"grade":1,"par":8},"w5-1/hard":{"grade":2,"par":21},"w5-2/basic":{"grade":1,"par":9},"w5-2/hard":{"grade":2,"par":17},"w5-3/basic":{"grade":2,"par":9},"w5-3/hard":{"grade":4,"par":15},"w5-4/basic":{"grade":4,"par":7},"w5-4/hard":{"grade":4,"par":16},"w5-5/basic":{"grade":2,"par":9},"w5-5/hard":{"grade":2,"par":13},"w5-6/basic":{"grade":2,"par":7},"w5-6/hard":{"grade":3,"par":13},"w5-7/basic":{"grade":4,"par":10},"w5-7/hard":{"grade":5,"par":23},"w5-8/basic":{"grade":2,"par":23},"w5-8/hard":{"grade":4,"par":41},"w6-1/basic":{"grade":1,"par":13},"w6-1/hard":{"grade":2,"par":19},"w6-2/basic":{"grade":3,"par":8},"w6-2/hard":{"grade":4,"par":12},"w6-3/basic":{"grade":2,"par":8},"w6-3/hard":{"grade":2,"par":11},"w6-4/basic":{"grade":3,"par":9},"w6-4/hard":{"grade":4,"par":12},"w6-5/basic":{"grade":2,"par":7},"w6-5/hard":{"grade":2,"par":10},"w6-6/basic":{"grade":1,"par":11},"w6-6/hard":{"grade":2,"par":15},"w6-7/basic":{"grade":1,"par":6},"w6-7/hard":{"grade":4,"par":18},"w6-8/basic":{"grade":1,"par":6},"w6-8/hard":{"grade":3,"par":16},"w7-1/basic":{"grade":1,"par":8},"w7-1/hard":{"grade":1,"par":14},"w7-2/basic":{"grade":3,"par":14},"w7-2/hard":{"grade":4,"par":16},"w7-3/basic":{"grade":4,"par":23},"w7-3/hard":{"grade":4,"par":24},"w7-4/basic":{"grade":2,"par":10},"w7-4/hard":{"grade":4,"par":13},"w7-5/basic":{"grade":3,"par":6},"w7-5/hard":{"grade":5,"par":12},"w7-6/basic":{"grade":2,"par":11},"w7-6/hard":{"grade":2,"par":13},"w7-7/basic":{"grade":2,"par":14},"w7-7/hard":{"grade":3,"par":15},"w7-8/basic":{"grade":2,"par":12},"w7-8/hard":{"grade":5,"par":31},"w8-1/basic":{"grade":5,"par":18},"w8-1/hard":{"grade":5,"par":21},"w8-2/basic":{"grade":2,"par":14},"w8-2/hard":{"grade":3,"par":20},"w8-3/basic":{"grade":4,"par":14},"w8-3/hard":{"grade":5,"par":23},"w8-4/basic":{"grade":2,"par":6},"w8-4/hard":{"grade":4,"par":11},"w8-5/basic":{"grade":1,"par":7},"w8-5/hard":{"grade":2,"par":11},"w8-6/basic":{"grade":2,"par":10},"w8-6/hard":{"grade":3,"par":15},"w8-7/basic":{"grade":4,"par":11},"w8-7/hard":{"grade":5,"par":13},"w8-8/basic":{"grade":2,"par":11},"w8-8/hard":{"grade":3,"par":22},"w9-1/basic":{"grade":2,"par":8},"w9-1/hard":{"grade":3,"par":11},"w9-2/basic":{"grade":1,"par":9},"w9-2/hard":{"grade":2,"par":15},"w9-3/basic":{"grade":1,"par":12},"w9-3/hard":{"grade":1,"par":13},"w9-4/basic":{"grade":5,"par":8},"w9-4/hard":{"grade":5,"par":13},"w9-5/basic":{"grade":3,"par":13},"w9-5/hard":{"grade":3,"par":15},"w9-6/basic":{"grade":4,"par":6},"w9-6/hard":{"grade":5,"par":12},"w9-7/basic":{"grade":3,"par":6},"w9-7/hard":{"grade":5,"par":13},"w9-8/basic":{"grade":3,"par":6},"w9-8/hard":{"grade":5,"par":13}};
+<script>window.KARAKURI_STAGES={"w1-2/s1":{"grade":2,"par":8},"w1-2/s2":{"grade":4,"par":12},"w1-2/s3":{"grade":4,"par":18},"w1-2/s4":{"grade":4,"par":21},"w1-2/s5":{"grade":5,"par":31},"w1-5/s1":{"grade":1,"par":10},"w1-5/s2":{"grade":2,"par":16},"w1-5/s3":{"grade":3,"par":20},"w1-5/s4":{"grade":4,"par":26},"w1-5/s5":{"grade":5,"par":36},"w1-6/s1":{"grade":2,"par":9},"w1-6/s2":{"grade":4,"par":16},"w1-6/s3":{"grade":4,"par":21},"w1-6/s4":{"grade":4,"par":29},"w1-6/s5":{"grade":5,"par":40},"w1-8/s1":{"grade":2,"par":9},"w1-8/s2":{"grade":3,"par":14},"w1-8/s3":{"grade":4,"par":20},"w1-8/s4":{"grade":5,"par":26},"w1-8/s5":{"grade":5,"par":30},"w1-9/s1":{"grade":3,"par":15},"w1-9/s2":{"grade":5,"par":16},"w1-9/s3":{"grade":5,"par":24},"w2-1/basic":{"grade":2,"par":6},"w2-1/hard":{"grade":3,"par":15},"w2-2/basic":{"grade":2,"par":8},"w2-2/hard":{"grade":5,"par":10},"w2-3/basic":{"grade":1,"par":8},"w2-3/hard":{"grade":1,"par":18},"w2-4/basic":{"grade":3,"par":8},"w2-4/hard":{"grade":4,"par":15},"w2-5/basic":{"grade":1,"par":6},"w2-5/hard":{"grade":3,"par":10},"w2-6/basic":{"grade":3,"par":9},"w2-6/hard":{"grade":5,"par":19},"w2-7/basic":{"grade":4,"par":12},"w2-7/hard":{"grade":5,"par":22},"w2-8/basic":{"grade":2,"par":6},"w2-8/hard":{"grade":4,"par":13},"w3-1/basic":{"grade":1,"par":6},"w3-1/hard":{"grade":1,"par":10},"w3-2/basic":{"grade":1,"par":6},"w3-2/hard":{"grade":1,"par":10},"w3-3/basic":{"grade":1,"par":10},"w3-3/hard":{"grade":1,"par":12},"w3-4/basic":{"grade":1,"par":6},"w3-4/hard":{"grade":3,"par":14},"w3-5/basic":{"grade":2,"par":6},"w3-5/hard":{"grade":3,"par":14},"w3-6/basic":{"grade":4,"par":10},"w3-6/hard":{"grade":5,"par":24},"w3-7/basic":{"grade":1,"par":9},"w3-7/hard":{"grade":3,"par":15},"w3-8/basic":{"grade":5,"par":7},"w3-8/hard":{"grade":5,"par":19},"w4-1/basic":{"grade":2,"par":10},"w4-1/hard":{"grade":3,"par":19},"w4-2/basic":{"grade":2,"par":19},"w4-2/hard":{"grade":2,"par":25},"w4-3/basic":{"grade":1,"par":8},"w4-3/hard":{"grade":4,"par":15},"w4-4/basic":{"grade":2,"par":15},"w4-4/hard":{"grade":2,"par":20},"w4-5/basic":{"grade":1,"par":8},"w4-5/hard":{"grade":3,"par":15},"w4-6/basic":{"grade":1,"par":6},"w4-6/hard":{"grade":2,"par":10},"w4-7/basic":{"grade":2,"par":6},"w4-7/hard":{"grade":3,"par":10},"w4-8/basic":{"grade":2,"par":11},"w4-8/hard":{"grade":4,"par":16},"w5-1/basic":{"grade":1,"par":8},"w5-1/hard":{"grade":2,"par":21},"w5-2/basic":{"grade":1,"par":9},"w5-2/hard":{"grade":2,"par":17},"w5-3/basic":{"grade":2,"par":9},"w5-3/hard":{"grade":4,"par":15},"w5-4/basic":{"grade":4,"par":7},"w5-4/hard":{"grade":4,"par":16},"w5-5/basic":{"grade":2,"par":9},"w5-5/hard":{"grade":2,"par":13},"w5-6/basic":{"grade":2,"par":7},"w5-6/hard":{"grade":3,"par":13},"w5-7/basic":{"grade":4,"par":10},"w5-7/hard":{"grade":5,"par":23},"w5-8/basic":{"grade":2,"par":23},"w5-8/hard":{"grade":4,"par":41},"w6-1/basic":{"grade":1,"par":13},"w6-1/hard":{"grade":2,"par":19},"w6-2/basic":{"grade":3,"par":8},"w6-2/hard":{"grade":4,"par":12},"w6-3/basic":{"grade":2,"par":8},"w6-3/hard":{"grade":2,"par":11},"w6-4/basic":{"grade":3,"par":9},"w6-4/hard":{"grade":4,"par":12},"w6-5/basic":{"grade":2,"par":7},"w6-5/hard":{"grade":2,"par":10},"w6-6/basic":{"grade":1,"par":11},"w6-6/hard":{"grade":2,"par":15},"w6-7/basic":{"grade":1,"par":6},"w6-7/hard":{"grade":4,"par":18},"w6-8/basic":{"grade":1,"par":6},"w6-8/hard":{"grade":3,"par":16},"w7-1/basic":{"grade":1,"par":8},"w7-1/hard":{"grade":1,"par":14},"w7-2/basic":{"grade":3,"par":14},"w7-2/hard":{"grade":4,"par":16},"w7-3/basic":{"grade":4,"par":23},"w7-3/hard":{"grade":4,"par":24},"w7-4/basic":{"grade":2,"par":10},"w7-4/hard":{"grade":4,"par":13},"w7-5/basic":{"grade":3,"par":6},"w7-5/hard":{"grade":5,"par":12},"w7-6/basic":{"grade":2,"par":11},"w7-6/hard":{"grade":2,"par":13},"w7-7/basic":{"grade":2,"par":14},"w7-7/hard":{"grade":3,"par":15},"w7-8/basic":{"grade":2,"par":12},"w7-8/hard":{"grade":5,"par":31},"w8-1/basic":{"grade":5,"par":18},"w8-1/hard":{"grade":5,"par":21},"w8-2/basic":{"grade":2,"par":14},"w8-2/hard":{"grade":3,"par":20},"w8-3/basic":{"grade":4,"par":14},"w8-3/hard":{"grade":5,"par":23},"w8-4/basic":{"grade":2,"par":6},"w8-4/hard":{"grade":4,"par":11},"w8-5/basic":{"grade":1,"par":7},"w8-5/hard":{"grade":2,"par":11},"w8-6/basic":{"grade":2,"par":10},"w8-6/hard":{"grade":3,"par":15},"w8-7/basic":{"grade":4,"par":11},"w8-7/hard":{"grade":5,"par":13},"w8-8/basic":{"grade":2,"par":11},"w8-8/hard":{"grade":3,"par":22},"w9-1/basic":{"grade":2,"par":8},"w9-1/hard":{"grade":3,"par":11},"w9-2/basic":{"grade":1,"par":9},"w9-2/hard":{"grade":2,"par":15},"w9-3/basic":{"grade":1,"par":12},"w9-3/hard":{"grade":1,"par":13},"w9-4/basic":{"grade":5,"par":8},"w9-4/hard":{"grade":5,"par":13},"w9-5/basic":{"grade":3,"par":13},"w9-5/hard":{"grade":3,"par":15},"w9-6/basic":{"grade":4,"par":6},"w9-6/hard":{"grade":5,"par":12},"w9-7/basic":{"grade":3,"par":6},"w9-7/hard":{"grade":5,"par":13},"w9-8/basic":{"grade":3,"par":6},"w9-8/hard":{"grade":5,"par":13}};
 window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/basic":"136o95a","w1-2/hard":"gh38e4","w1-3/basic":"1bf4bk5","w1-3/hard":"1t0eict","w1-4/basic":"th2l6j","w1-4/hard":"8jxr9i","w1-5/basic":"127n5o9","w1-5/hard":"55l3ri","w1-6/basic":"13uyn2w","w1-6/hard":"k9ebo6","w1-7/basic":"1kg7zm4","w1-7/hard":"1w7ixbp","w1-8/basic":"1yek69c","w1-8/hard":"14ycm0r","w2-1/basic":"cpmkjq","w2-1/hard":"1nzagyz","w2-2/basic":"15sydiq","w2-2/hard":"1nnuqra","w2-3/basic":"5tza2k","w2-3/hard":"nd8i07","w2-4/basic":"ma69cb","w2-4/hard":"1y8hfta","w2-5/basic":"7nepa3","w2-5/hard":"ri4j2n","w2-6/basic":"132ngjz","w2-6/hard":"attvju","w2-7/basic":"164bjbk","w2-7/hard":"15wy584","w2-8/basic":"nf221s","w2-8/hard":"8fkfz8","w3-1/basic":"1ynqnkc","w3-1/hard":"1wzj262","w3-2/basic":"pf9adb","w3-2/hard":"1lunxtc","w3-3/basic":"rpg65b","w3-3/hard":"looxhy","w3-4/basic":"1nx9cex","w3-4/hard":"19hctui","w3-5/basic":"1njinki","w3-5/hard":"1jktm13","w3-6/basic":"1f7ywqe","w3-6/hard":"2kee03","w3-7/basic":"112zb0o","w3-7/hard":"1deqlr8","w3-8/basic":"1q5p7va","w3-8/hard":"1l7jrsy","w4-1/basic":"13v3kma","w4-1/hard":"1wkx9y9","w4-2/basic":"1lq3f1m","w4-2/hard":"1msg7p2","w4-3/basic":"1gk33ba","w4-3/hard":"4939gv","w4-4/basic":"1dd2ih0","w4-4/hard":"13vo047","w4-5/basic":"1lywixh","w4-5/hard":"1lr5w4w","w4-6/basic":"1ttg4sv","w4-6/hard":"431mqn","w4-7/basic":"mxekk3","w4-7/hard":"nhqln7","w4-8/basic":"f46zyb","w4-8/hard":"j7i1h","w5-1/basic":"692tbx","w5-1/hard":"1u3xnzd","w5-2/basic":"17xpjr7","w5-2/hard":"zlqjjh","w5-3/basic":"xmxvt","w5-3/hard":"1j3n5d9","w5-4/basic":"5ralt7","w5-4/hard":"xkbww9","w5-5/basic":"1txprby","w5-5/hard":"1573erq","w5-6/basic":"54miaz","w5-6/hard":"ma3t6e","w5-7/basic":"6j8f7u","w5-7/hard":"o10tjb","w5-8/basic":"ihxt80","w5-8/hard":"bw2kmd","w6-1/basic":"1p89n3n","w6-1/hard":"443nyo","w6-2/basic":"ggszf2","w6-2/hard":"4z3myp","w6-3/basic":"siopj6","w6-3/hard":"n0irgp","w6-4/basic":"piwn04","w6-4/hard":"eq7v13","w6-5/basic":"19sxxhu","w6-5/hard":"1ezqb2h","w6-6/basic":"92qbu4","w6-6/hard":"18v8xau","w6-7/basic":"1bwrf7m","w6-7/hard":"gp37t3","w6-8/basic":"1o5clv5","w6-8/hard":"1wuqe8s","w7-1/basic":"160fcm6","w7-1/hard":"2vtfyr","w7-2/basic":"7vt1w3","w7-2/hard":"bywcy4","w7-3/basic":"gip5c1","w7-3/hard":"18aj7h","w7-4/basic":"aff64k","w7-4/hard":"j80pih","w7-5/basic":"1arxe5y","w7-5/hard":"eggd5l","w7-6/basic":"tzy57s","w7-6/hard":"dt8voa","w7-7/basic":"1w1qc0e","w7-7/hard":"1go41mj","w7-8/basic":"1fkfi","w7-8/hard":"170105q","w8-1/basic":"5gh8i5","w8-1/hard":"1cx5xp2","w8-2/basic":"q25g4w","w8-2/hard":"p841cm","w8-3/basic":"bpu5ky","w8-3/hard":"a0pgp7","w8-4/basic":"6vjc46","w8-4/hard":"1b9i51v","w8-5/basic":"1w9dh2o","w8-5/hard":"foxyb1","w8-6/basic":"1wpgitl","w8-6/hard":"1i2vd9b","w8-7/basic":"1pi2aod","w8-7/hard":"1hf9bxf","w8-8/basic":"175dxpw","w8-8/hard":"75glbm","w9-1/basic":"77x5ji","w9-1/hard":"1wryo77","w9-2/basic":"15v02mp","w9-2/hard":"1l2rrnn","w9-3/basic":"ushb1i","w9-3/hard":"1opu0en","w9-4/basic":"fysib3","w9-4/hard":"1prtyr0","w9-5/basic":"1q1fp9r","w9-5/hard":"1eoxvmx","w9-6/basic":"1ltqbe8","w9-6/hard":"vb0pgq","w9-7/basic":"18domem","w9-7/hard":"7veaai","w9-8/basic":"1qm1drz","w9-8/hard":"1t98zo6"};</script>
 <script>window.KARAKURI_WORLD_NOTES={"1":"赤・緑／ファイアレッド","2":"金・銀","3":"ルビー・サファイア","4":"ダイヤモンド・パール","5":"ブラック・ホワイト","6":"ブラック2・ホワイト2","7":"X・Y","8":"ソード・シールド","9":"スカーレット・バイオレット"};</script>
 <script>
@@ -10450,6 +9520,7 @@ window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/bas
   const LOCKS = new URLSearchParams(location.search).has('locks');
   const ALL = !LOCKS;
   const keyOf = (m,d) => m.id+'/'+d.id;
+  const gymTitle = m => m.label || 'ジム'+m.stage;
   // ステージの形の目印。ステージを作り直すと変わり、前の形で遊んだ記録は消える（記録・ひらく順が今の形と合うように）。
   // 遊びの形を決める物（地図・仕掛けの置き方）だけで作る。名前・説明（hint・harder・〜Why）と、
   // 試験と物差しだけが使う項目（罠の宣言 traps・障害の宣言 obstacles・解く道具の上限 limit）を直しても記録は消えない。
@@ -10508,7 +9579,8 @@ window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/bas
   let lastCam = null; // いちばん新しい画面の位置（試験で、画面が自分を追うかを確かめる）
   // 画面の見せ方。ステージに view があればそちらを、無ければ仕掛けの view を使う
   //   （whole が無い follow は、地図の全部を見せず、いつも自分を追う。ジム8）
-  const viewOf = () => def?.view ?? mod?.view;
+  //   仕掛けの view が関数なら、ステージの中身で決める（混ぜたステージ：相棒がいれば地図の全部、いなければ自分のまわり）
+  const viewOf = () => { const v=def?.view ?? mod?.view; return typeof v==='function' ? v(level) : v; };
 
   function stars(m, par) {
     if (par == null) return 1;
@@ -10537,7 +9609,7 @@ window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/bas
     anim = null; pending = null; bump = null; cleared = false; sw = null;
     for (const stop of [...holds]) stop();
     save.last = {id:mod.id,levelId:def.id}; persist();
-    $('worldName').replaceChildren('ワールド'+mod.world, span('nowrap',note(mod.world)+'・ジム'+mod.stage)); // 折り返すのは書き添えの前だけ
+    $('worldName').replaceChildren('ワールド'+mod.world, span('nowrap',note(mod.world)+'・'+gymTitle(mod))); // 折り返すのは書き添えの前だけ
     $('stageName').replaceChildren(mod.title, span('nowrap','（'+def.name+'）')); // 「（ステージ5）」の途中で折り返さない（「5）」だけが次の行に落ちる）
     $('hint').textContent = def.hint || '';
     $('par').textContent = PARS[i] == null ? '-' : PARS[i];
@@ -10615,6 +9687,8 @@ window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/bas
     history.push(state);
     const mo = motionOf(state, next, result);
     anim = { from: state, to: next, t0: performance.now(), dur: mo.ms.reduce((a,b)=>a+b,0), ms: mo.ms, result, drop: K.dropsInput(mod, result), path: mo.path };
+    // 長く動く手でも、着いてから0.4秒は文を残す（ワープや矢印で運ばれる手は、1.8秒より長いことがある）
+    if (result.msg) messageUntil = Math.max(messageUntil, anim.t0 + anim.dur + 400);
     state = next;
     moves++;
     updateInfo();
@@ -12512,7 +11586,8 @@ window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/bas
     return b;
   }
   // ジムの名前。同じジムの別の版（core.js の register の variant）は「ジム6（寄り道あり）」のように版の名前を添える
-  const gymName = m => 'ジム'+m.stage+(m.variant?'（'+m.variant+'）':'');
+  //   ジムでない物（混ぜたステージ）は、仕掛けの label の名前を出す
+  const gymName = m => gymTitle(m)+(m.variant?'（'+m.variant+'）':'');
   // むずかしさ（段1〜5）を ■ の数で見せる
   function gradeSpan(g) {
     const s=span('grade','むずかしさ ');
@@ -12522,7 +11597,6 @@ window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/bas
   function renderMenu() {
     $('stageList').replaceChildren();
     $('btnBack').hidden=selectionWorld===null;
-    $('topSlot').hidden=selectionWorld!==null;
     $('selectNote').textContent='';
     if(selectionWorld===null) {
       $('selectTitle').textContent='ワールドをえらぶ';
@@ -12531,13 +11605,13 @@ window.KARAKURI_OLD_SIGS={"w1-1/basic":"1sjpwfr","w1-1/hard":"1hdkr20","w1-2/bas
     }
     $('selectTitle').replaceChildren('ワールド'+selectionWorld);
     if(NOTES[selectionWorld]) $('selectTitle').append(span('note',NOTES[selectionWorld]));
-    $('selectNote').textContent=ALL?'試作の間は、全部のステージを好きな順に遊べます。初めてなら、ジム1のステージ1からどうぞ。':'ジムの1つ目のステージをクリアすると、つぎのジムがひらきます。ジムの中のステージは、1つクリアすると次がひらき、あとからでも遊べます。';
     const gyms=K.mods.filter(m=>m.world===selectionWorld);
+    $('selectNote').textContent=ALL?'試作の間は、全部のステージを好きな順に遊べます。初めてなら、'+gymName(gyms[0])+'の「'+gyms[0].levels[0].name+'」からどうぞ。':'ジムの1つ目のステージをクリアすると、つぎのジムがひらきます。ジムの中のステージは、1つクリアすると次がひらき、あとからでも遊べます。';
     gyms.forEach((m,gi)=>{
       const head=document.createElement('div'); head.className='gym';
-      head.append(Object.assign(document.createElement('b'),{textContent:'ジム'+m.stage}),m.title); // 版の名前は題に入っている
+      head.append(Object.assign(document.createElement('b'),{textContent:gymTitle(m)}),m.title); // 版の名前は題に入っている
       const first=LEVELS.findIndex(e=>e.mod===m && e.def===m.levels[0]);
-      if(!isOpen(first)) { const p=prevGyms(m)[0]; head.append(span('lock','🔒 ジム'+p.stage+'の「'+p.levels[0].name+'」をクリアするとひらく')); }
+      if(!isOpen(first)) { const p=prevGyms(m)[0]; head.append(span('lock','🔒 '+gymTitle(p)+'の「'+p.levels[0].name+'」をクリアするとひらく')); }
       $('stageList').appendChild(head);
       for(const d of m.levels) {
         const index=LEVELS.findIndex(e=>e.mod===m && e.def===d);
